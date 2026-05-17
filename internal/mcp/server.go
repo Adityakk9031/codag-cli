@@ -178,7 +178,7 @@ func (s *Server) dispatch(req jrpcRequest) {
 			},
 			"serverInfo": map[string]interface{}{
 				"name":    "codag",
-				"version": "0.1.0", // keep in sync with cmd.Version; trivial enough not to import
+				"version": "0.1.5", // keep in sync with cmd.Version; trivial enough not to import
 			},
 		})
 	case "notifications/initialized":
