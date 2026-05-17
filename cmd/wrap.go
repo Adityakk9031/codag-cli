@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codag-megalith/codag-cli/internal/analytics"
 	"github.com/codag-megalith/codag-cli/internal/api"
 	childexec "github.com/codag-megalith/codag-cli/internal/exec"
 	"github.com/spf13/cobra"
@@ -136,22 +137,28 @@ func runWrap(cmd *cobra.Command, args []string) error {
 	client := resolveAPIClient(cmd)
 	inToks := totalTokens(lines)
 
+	wrapStart := time.Now()
+	hadChild := len(args) > 0
+	var outToks int
+	var apiErr error
+
 	switch mode {
 	case "parse":
 		stopSpinner := startSpinner("parsing", quiet)
 		resp, perr := client.Parse(lines)
 		stopSpinner()
 		if perr != nil {
-			return perr
+			apiErr = perr
+			break
 		}
-		outTokens := 0
 		for _, t := range resp.Templates {
-			outTokens += estTokens(t.RawTemplate)
+			outToks += estTokens(t.RawTemplate)
 		}
 		if !quiet {
-			writeSummary(os.Stderr, "wrap/parse", inToks, outTokens, resp.Stats)
+			writeSummary(os.Stderr, "wrap/parse", inToks, outToks, resp.Stats)
 		}
 		if asJSON {
+			analytics.Capture("cli_wrap_completed", wrapEventProps(mode, hadChild, inToks, outToks, time.Since(wrapStart), len(lines), nil))
 			return jsonOut(resp)
 		}
 		var b strings.Builder
@@ -170,12 +177,15 @@ func runWrap(cmd *cobra.Command, args []string) error {
 		resp, cerr := client.Capsule(req)
 		stopSpinner()
 		if cerr != nil {
-			return cerr
+			apiErr = cerr
+			break
 		}
 		raw, _ := json.Marshal(resp.Capsule)
+		outToks = estTokens(string(raw))
 		if !quiet {
-			writeSummary(os.Stderr, "wrap/capsule", inToks, estTokens(string(raw)), resp.Stats)
+			writeSummary(os.Stderr, "wrap/capsule", inToks, outToks, resp.Stats)
 		}
+		analytics.Capture("cli_wrap_completed", wrapEventProps(mode, hadChild, inToks, outToks, time.Since(wrapStart), len(lines), nil))
 		return jsonOut(resp.Capsule)
 
 	default: // compact
@@ -188,16 +198,25 @@ func runWrap(cmd *cobra.Command, args []string) error {
 		resp, cerr := client.Compact(req)
 		stopSpinner()
 		if cerr != nil {
-			return cerr
+			apiErr = cerr
+			break
 		}
+		outToks = estTokens(resp.Text)
 		if !quiet {
-			writeSummary(os.Stderr, "wrap/compact", inToks, estTokens(resp.Text), resp.Stats)
+			writeSummary(os.Stderr, "wrap/compact", inToks, outToks, resp.Stats)
 		}
 		if asJSON {
+			analytics.Capture("cli_wrap_completed", wrapEventProps(mode, hadChild, inToks, outToks, time.Since(wrapStart), len(lines), nil))
 			return jsonOut(resp)
 		}
 		fmt.Println(resp.Text)
 	}
+
+	if apiErr != nil {
+		analytics.Capture("cli_wrap_failed", wrapEventProps(mode, hadChild, inToks, 0, time.Since(wrapStart), len(lines), apiErr))
+		return apiErr
+	}
+	analytics.Capture("cli_wrap_completed", wrapEventProps(mode, hadChild, inToks, outToks, time.Since(wrapStart), len(lines), nil))
 
 	// If the child failed, surface its exit code so callers/agents see it.
 	// (No-op for the stdin path — `err` is nil there.)
@@ -238,4 +257,27 @@ func jsonOut(v any) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+func wrapEventProps(mode string, hadChild bool, inToks, outToks int, dur time.Duration, lineCount int, err error) map[string]any {
+	props := map[string]any{
+		"mode":         mode,
+		"input_kind":   "stdin",
+		"input_lines":  lineCount,
+		"input_tokens": inToks,
+		"duration_ms":  dur.Milliseconds(),
+	}
+	if hadChild {
+		props["input_kind"] = "child"
+	}
+	if outToks > 0 {
+		props["output_tokens"] = outToks
+		if inToks > 0 {
+			props["compression_ratio"] = float64(inToks) / float64(outToks)
+		}
+	}
+	if err != nil {
+		props["error"] = err.Error()
+	}
+	return props
 }

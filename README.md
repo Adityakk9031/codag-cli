@@ -10,6 +10,12 @@ agents such as Claude Code, Codex, and Cursor.
 
 ## Install
 
+macOS/Linux binary:
+
+```bash
+curl -fsSL https://codag.ai/install.sh | bash
+```
+
 From source:
 
 ```bash
@@ -38,6 +44,14 @@ detected log sources.
 
 Authentication uses Codag's OAuth device flow. Tokens are stored in
 `~/.config/codag/config.json` with file mode `0600`.
+
+To opt out of CLI usage telemetry:
+
+```bash
+codag config set telemetry off
+# or for a single shell/session:
+export CODAG_TELEMETRY=0
+```
 
 ## Core Commands
 
@@ -101,6 +115,14 @@ request itself requires them.
 
 Use `CODAG_SERVER` or `codag config set server <url>` to point the CLI at a
 self-hosted, staging, or local API.
+
+The CLI records opt-out usage telemetry through PostHog by default. Events cover
+command names, command paths, duration, CLI version, OS/architecture, setup
+flags, and aggregate wrap metrics such as input line count, token estimates, and
+compression ratio. Telemetry does not include raw log lines, provider
+credentials, OAuth tokens, or local config contents. After login, telemetry may
+be associated with the signed-in Codag account. Disable it with
+`codag config set telemetry off` or `CODAG_TELEMETRY=0`.
 
 ## Development
 

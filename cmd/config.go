@@ -12,19 +12,19 @@ import (
 
 var configCmd = &cobra.Command{
 	Use:   "config",
-	Short: "Get/set CLI configuration (server)",
+	Short: "Get/set CLI configuration",
 }
 
 var configSetCmd = &cobra.Command{
 	Use:   "set <key> <value>",
-	Short: "Set a config value (server)",
+	Short: "Set a config value (server, telemetry)",
 	Args:  cobra.ExactArgs(2),
 	RunE:  runConfigSet,
 }
 
 var configGetCmd = &cobra.Command{
 	Use:   "get <key>",
-	Short: "Print a config value (server)",
+	Short: "Print a config value (server, telemetry)",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runConfigGet,
 }
@@ -51,10 +51,19 @@ func runConfigSet(_ *cobra.Command, args []string) error {
 	switch key {
 	case "server":
 		c.Server = val
+	case "telemetry":
+		switch strings.ToLower(val) {
+		case "on", "true", "1", "yes":
+			c.TelemetryOptOut = false
+		case "off", "false", "0", "no":
+			c.TelemetryOptOut = true
+		default:
+			return fmt.Errorf("telemetry: expected on|off, got %q", val)
+		}
 	case "api-key", "api_key":
 		return fmt.Errorf("api-key is no longer supported; sign in with `codag auth login`")
 	default:
-		return fmt.Errorf("unknown key %q (valid: server)", key)
+		return fmt.Errorf("unknown key %q (valid: server, telemetry)", key)
 	}
 	if err := config.Save(c); err != nil {
 		return err
@@ -72,10 +81,16 @@ func runConfigGet(_ *cobra.Command, args []string) error {
 	switch key {
 	case "server":
 		fmt.Println(c.Server)
+	case "telemetry":
+		if c.TelemetryOptOut {
+			fmt.Println("off")
+		} else {
+			fmt.Println("on")
+		}
 	case "api-key", "api_key":
 		return fmt.Errorf("api-key is no longer supported; sign in with `codag auth login`")
 	default:
-		return fmt.Errorf("unknown key %q (valid: server)", key)
+		return fmt.Errorf("unknown key %q (valid: server, telemetry)", key)
 	}
 	return nil
 }
@@ -85,11 +100,15 @@ func runConfigShow(_ *cobra.Command, _ []string) error {
 	out := map[string]string{
 		"config_file": config.ConfigPath(),
 		"server":      config.ResolveServer(""),
+		"telemetry":   "on",
 	}
 	if c != nil && c.AccessToken != "" {
 		out["auth"] = "OAuth (signed in)"
 	} else {
 		out["auth"] = "(not signed in — run `codag auth login`)"
+	}
+	if c != nil && c.TelemetryOptOut {
+		out["telemetry"] = "off"
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")

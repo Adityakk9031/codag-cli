@@ -3,6 +3,7 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/codag-megalith/codag-cli/internal/analytics"
 	"github.com/codag-megalith/codag-cli/internal/setup"
 )
 
@@ -33,13 +34,27 @@ Flags:
 		skipAgents, _ := cmd.Flags().GetBool("skip-agents")
 		skipProviders, _ := cmd.Flags().GetBool("skip-providers")
 		skipWarm, _ := cmd.Flags().GetBool("skip-warm")
-		return setup.Run(setup.Options{
+		err := setup.Run(setup.Options{
 			PrintOnly:     printOnly,
 			SkipAuth:      skipAuth,
 			SkipAgents:    skipAgents,
 			SkipProviders: skipProviders,
 			SkipWarm:      skipWarm,
 		})
+		props := map[string]any{
+			"print_only":     printOnly,
+			"skip_auth":      skipAuth,
+			"skip_agents":    skipAgents,
+			"skip_providers": skipProviders,
+			"skip_warm":      skipWarm,
+		}
+		if err != nil {
+			props["error"] = err.Error()
+			analytics.Capture("cli_setup_failed", props)
+		} else {
+			analytics.Capture("cli_setup_completed", props)
+		}
+		return err
 	},
 }
 

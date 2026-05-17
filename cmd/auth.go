@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/codag-megalith/codag-cli/internal/analytics"
 	"github.com/codag-megalith/codag-cli/internal/auth"
 	"github.com/codag-megalith/codag-cli/internal/config"
 )
@@ -139,6 +140,22 @@ func RunDeviceLogin() error {
 	}
 	if err := auth.SaveTokens(tr); err != nil {
 		return fmt.Errorf("save tokens: %w", err)
+	}
+	// Alias the anonymous CLI distinct_id to the server-known user_id so
+	// console/server/CLI events join on one person profile in PostHog.
+	if info, werr := endpoints.Whoami(tr.AccessToken); werr == nil {
+		var uid string
+		switch v := info["user_id"].(type) {
+		case float64:
+			uid = fmt.Sprintf("%.0f", v)
+		case int:
+			uid = fmt.Sprintf("%d", v)
+		case string:
+			uid = v
+		}
+		email, _ := info["email"].(string)
+		analytics.Identify(uid, email)
+		analytics.Capture("cli_login_completed", map[string]any{"has_org": info["org_id"] != nil})
 	}
 	if tr.User != "" {
 		fmt.Printf("\n✓ signed in as %s", tr.User)

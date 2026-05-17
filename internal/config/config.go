@@ -44,6 +44,14 @@ type Config struct {
 	RefreshToken string                  `json:"refresh_token,omitempty"`
 	ExpiresAt    int64                   `json:"expires_at,omitempty"` // unix seconds; 0 = unknown
 	Providers    map[string]ProviderAuth `json:"providers,omitempty"`
+
+	// CLIDistinctID is the anonymous PostHog distinct_id generated on first
+	// invocation and persisted so events from this install share one
+	// person profile.
+	CLIDistinctID string `json:"cli_distinct_id,omitempty"`
+	// TelemetryOptOut disables PostHog event capture entirely when true.
+	// Toggle with `codag config set telemetry on|off` or env CODAG_TELEMETRY=0.
+	TelemetryOptOut bool `json:"telemetry_opt_out,omitempty"`
 }
 
 // ProviderAuth is per-cloud-provider credentials used by MCP tools that

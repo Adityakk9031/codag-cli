@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"time"
+
+	"github.com/codag-megalith/codag-cli/internal/analytics"
 	"github.com/spf13/cobra"
 )
 
@@ -9,6 +12,8 @@ var (
 	Commit    = "none"
 	BuildDate = "unknown"
 )
+
+var cmdStart time.Time
 
 var rootCmd = &cobra.Command{
 	Use:   "codag",
@@ -27,10 +32,27 @@ Quick start:
   $ codag help-llm                                    # paste into an agent for usage`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
+	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		analytics.Init(Version)
+		cmdStart = time.Now()
+		analytics.Capture("cli_command_invoked", map[string]any{
+			"command":  cmd.Name(),
+			"fullpath": cmd.CommandPath(),
+		})
+	},
+	PersistentPostRun: func(cmd *cobra.Command, args []string) {
+		analytics.Capture("cli_command_completed", map[string]any{
+			"command":     cmd.Name(),
+			"fullpath":    cmd.CommandPath(),
+			"duration_ms": time.Since(cmdStart).Milliseconds(),
+		})
+	},
 }
 
 func Execute() error {
-	return rootCmd.Execute()
+	err := rootCmd.Execute()
+	analytics.Shutdown()
+	return err
 }
 
 func init() {
