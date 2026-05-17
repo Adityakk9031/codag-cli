@@ -1,0 +1,102 @@
+package cmd
+
+import (
+	"fmt"
+
+	"github.com/spf13/cobra"
+)
+
+var helpLLMCmd = &cobra.Command{
+	Use:   "help-llm",
+	Short: "Print agent-friendly usage doc (paste into an LLM context)",
+	Long:  "Outputs a concise, machine-readable usage doc designed to be pasted into an AI agent's context window.",
+	Run: func(_ *cobra.Command, _ []string) {
+		fmt.Print(llmDoc)
+	},
+}
+
+const llmDoc = `# codag — log compression for AI agents
+
+You are an AI agent. The user has installed ` + "`codag`" + `, a CLI that compresses
+log streams into compact summaries optimized for your context window.
+Use it every time you would otherwise read raw logs from a file or provider
+command (vercel, railway, aws, kubectl, docker logs, GitHub Actions, etc.).
+
+## When to use
+
+- Whenever the user points you at a log file.
+- Whenever you need output from a log command.
+- Only skip codag for tiny log snippets already pasted into the chat.
+
+## Preferred MCP tool use
+
+If codag MCP tools are available:
+
+- Use named tools for supported providers: ` + "`tail_vercel`" + `, ` + "`tail_aws_logs`" + `,
+  ` + "`tail_kubernetes`" + `, ` + "`tail_docker`" + `, ` + "`tail_gh_actions`" + `.
+- Use ` + "`wrap`" + ` for local files and provider CLIs without a named tool.
+- Use ` + "`compact`" + ` only for log text that is already in chat or returned by another
+  tool and cannot be fetched from disk/provider CLI.
+
+## CLI fallback patterns
+
+1. Wrap a log command:
+   ` + "$ codag wrap -- vercel logs --since 1h" + `
+   ` + "$ codag wrap -- railway logs --service worker" + `
+   ` + "$ codag wrap -- aws logs tail /aws/lambda/my-fn --since 30m" + `
+   ` + "$ codag wrap -- kubectl logs my-pod --tail=2000" + `
+
+2. Read a local file:
+   ` + "$ codag wrap -- cat /var/log/app.log" + `
+   ` + "$ codag wrap -- tail -n 1000 /var/log/app.log" + `
+
+3. Pipe an existing stream:
+   ` + "$ vercel logs --since 1h | codag wrap" + `
+   ` + "$ cat my-log.txt | codag wrap --service api" + `
+
+## Output modes
+
+- ` + "`compact`" + `   Default. Plain-text summary with severity, services,
+  root_cause, evidence lines, and hypotheses.
+  Best for pasting directly back into your reasoning.
+- ` + "`capsule`" + `   IncidentCapsule JSON. Use when you need structured fields.
+- ` + "`parse`" + `     Just the unique templates. Use when you want the patterns only.
+
+## Useful flags
+
+- ` + "`--service <name>`" + `        Tag the lines (e.g. ` + "`--service api`" + `).
+- ` + "`--incident-type <label>`" + ` Free-form label for the capsule.
+- ` + "`--quiet`" + `                  Suppress the stderr summary line.
+- ` + "`--json`" + `                   Emit machine-readable JSON to stdout.
+
+## Reading the output
+
+Every command writes a one-line summary to STDERR like:
+  [codag] 12450→340 tok (97% reduction) in 1.2s
+
+This tells you input tokens, output tokens, reduction percentage, and latency.
+Use it to confirm compression worked.
+
+## Failure modes
+
+- Exit code 1 + ` + "`error: ...`" + ` on stderr if the API is unreachable or rejected
+  the request. Pass ` + "`--server`" + ` to override the configured server URL,
+  or run ` + "`codag auth login`" + ` if the server says you're not signed in.
+- If an MCP tool returns ` + "`CODAG_CREDITS_EXHAUSTED`" + ` or ` + "`CODAG_BILLING_REQUIRED`" + `,
+  tell the user to upgrade/manage billing, or run ` + "`codag disable`" + ` to remove
+  codag MCP tools from their agents.
+- The wrapped child's exit code is propagated, so wrapping a failing command
+  still surfaces the failure.
+
+## One-liner cheatsheet to remember
+
+  codag wrap -- <any-log-command>               # most agent-friendly CLI fallback
+  codag wrap -- cat /path/to/log                # local file
+  codag wrap --service api -- railway logs      # tagged for capsule
+
+## Anti-patterns
+
+- Do NOT paste raw logs into your context if you have access to ` + "`codag`" + `.
+- Do NOT skip --service/--incident-type when you know them — it improves the capsule.
+- Do NOT set --json unless your downstream tool actually parses JSON.
+`

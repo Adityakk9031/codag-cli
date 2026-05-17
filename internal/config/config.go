@@ -1,0 +1,160 @@
+// Package config loads + persists user-level CLI config.
+// Resolution order (most specific first):
+//
+//  1. command-line --server flag
+//  2. CODAG_SERVER env var
+//  3. ~/.config/codag/config.json
+//  4. defaults (server: https://api.codag.ai)
+//
+// Auth is OAuth-only — sign in via `codag auth login`.
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+const (
+	// DefaultServer is the hosted codag API. Override with CODAG_SERVER for
+	// staging / local development.
+	DefaultServer = "https://api.codag.ai"
+
+	// DefaultConsole is the web console where the OAuth device-code flow
+	// completes. Tied to the same env precedence as DefaultServer.
+	DefaultConsole = "https://console.codag.ai"
+
+	envServer  = "CODAG_SERVER"
+	envConsole = "CODAG_CONSOLE"
+)
+
+// Config is what we persist on disk.
+//
+// Auth at request time:
+//  1. AccessToken (issued via OAuth device-code flow in `codag auth login`)
+//  2. anonymous (only valid for /health, /oauth/*)
+//
+// When AccessToken is present and ExpiresAt is in the past, the api.Client
+// transparently calls /oauth/token with RefreshToken before retrying.
+type Config struct {
+	Server       string                  `json:"server,omitempty"`
+	Console      string                  `json:"console,omitempty"`
+	AccessToken  string                  `json:"access_token,omitempty"`
+	RefreshToken string                  `json:"refresh_token,omitempty"`
+	ExpiresAt    int64                   `json:"expires_at,omitempty"` // unix seconds; 0 = unknown
+	Providers    map[string]ProviderAuth `json:"providers,omitempty"`
+}
+
+// ProviderAuth is per-cloud-provider credentials used by MCP tools that
+// hit provider REST APIs (Datadog, Sentry, New Relic, etc.). Empty fields
+// are skipped on serialize. Different providers use different subsets:
+// Datadog needs api_key + app_key; Sentry needs auth_token + org; Splunk
+// needs auth_token + host; etc.
+type ProviderAuth struct {
+	APIKey    string `json:"api_key,omitempty"`
+	AppKey    string `json:"app_key,omitempty"`
+	AuthToken string `json:"auth_token,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Org       string `json:"org,omitempty"`
+	// LastOnboardedAt is the unix timestamp of the most recent successful
+	// `codag onboard` against this source. Used to default --since to the
+	// delta on re-runs (so a daily cron stays cheap).
+	LastOnboardedAt int64 `json:"last_onboarded_at,omitempty"`
+}
+
+// path returns ~/.config/codag/config.json (XDG-aware).
+func path() (string, error) {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "codag", "config.json"), nil
+}
+
+// Load reads the config file. Returns an empty Config (no error) if missing.
+// Unknown JSON keys (e.g. legacy `api_key`) are silently ignored.
+func Load() (*Config, error) {
+	p, err := path()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return &Config{}, nil
+		}
+		return nil, err
+	}
+	var c Config
+	if err := json.Unmarshal(data, &c); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", p, err)
+	}
+	return &c, nil
+}
+
+// Save writes the config to disk (creating the directory if needed).
+// File mode 0600 because it holds the OAuth refresh token.
+func Save(c *Config) error {
+	p, err := path()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, data, 0o600)
+}
+
+// ResolveServer: flag > env > config > default.
+func ResolveServer(flagVal string) string {
+	if flagVal != "" {
+		return flagVal
+	}
+	if v := os.Getenv(envServer); v != "" {
+		return v
+	}
+	c, _ := Load()
+	if c != nil && c.Server != "" {
+		return c.Server
+	}
+	return DefaultServer
+}
+
+// ResolveConsole: env > config > default. Used by `codag auth login` to
+// open the user's browser to the right place.
+func ResolveConsole() string {
+	if v := os.Getenv(envConsole); v != "" {
+		return v
+	}
+	c, _ := Load()
+	if c != nil && c.Console != "" {
+		return c.Console
+	}
+	return DefaultConsole
+}
+
+// ResolveAccessToken returns the OAuth access token (or empty string if
+// none is set). Doesn't validate expiry — callers that care should look
+// at ExpiresAt directly or rely on the api.Client's 401 retry path.
+func ResolveAccessToken() string {
+	c, _ := Load()
+	if c != nil && c.AccessToken != "" {
+		return c.AccessToken
+	}
+	return ""
+}
+
+// ConfigPath returns the persisted config file path (for `config show`).
+func ConfigPath() string {
+	p, _ := path()
+	return p
+}

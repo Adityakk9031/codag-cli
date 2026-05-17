@@ -1,0 +1,241 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	osexec "os/exec"
+	"strings"
+	"time"
+
+	"github.com/codag-megalith/codag-cli/internal/api"
+	childexec "github.com/codag-megalith/codag-cli/internal/exec"
+	"github.com/spf13/cobra"
+)
+
+const (
+	wrapMaxLines = 20_000
+	wrapTimeout  = 90 * time.Second
+)
+
+// startSpinner writes "compacting... Ns elapsed" to stderr every second while
+// the API call is in flight. Returns a stop func that clears the line and waits
+// for the goroutine to exit. No-op (returns a no-op stop) when stderr isn't a
+// tty or when quiet is set — pipes get a clean output stream.
+func startSpinner(label string, quiet bool) func() {
+	if quiet {
+		return func() {}
+	}
+	stat, err := os.Stderr.Stat()
+	if err != nil || (stat.Mode()&os.ModeCharDevice) == 0 {
+		return func() {}
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		start := time.Now()
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				fmt.Fprintf(os.Stderr, "\r%s... %ds elapsed", label, int(time.Since(start).Seconds()))
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
+		fmt.Fprint(os.Stderr, "\r\033[K")
+	}
+}
+
+var wrapCmd = &cobra.Command{
+	Use:   "wrap [-- ] [command] [args...]",
+	Short: "Compress logs from a command, a file, or stdin into an incident capsule",
+	Long: `Three input shapes, one command:
+
+  1. Wrap a child command (most common; what agents call):
+       $ codag wrap -- vercel logs --since 1h
+       $ codag wrap -- aws logs tail /aws/lambda/my-fn --since 30m
+       $ codag wrap -- kubectl logs my-pod -n prod --tail=1000
+
+  2. Read a local file (no shell pipeline needed):
+       $ codag wrap -- cat /var/log/app.log
+
+  3. Read stdin (when codag is part of a pipeline):
+       $ vercel logs --since 1h | codag wrap
+       $ cat /var/log/app.log  | codag wrap --service api
+
+In all three cases the result is a compact agent-readable incident
+capsule. Use --mode capsule for the structured JSON or --mode parse for
+the raw templater output.`,
+	RunE: runWrap,
+}
+
+func init() {
+	wrapCmd.Flags().String("service", "", "Service tag for these lines")
+	wrapCmd.Flags().String("level", "info", "Default level for lines lacking a level")
+	wrapCmd.Flags().String("incident-type", "", "Incident type label (free-form)")
+	wrapCmd.Flags().String("mode", "compact", "Output mode: compact | capsule | parse")
+}
+
+func runWrap(cmd *cobra.Command, args []string) error {
+	mode, _ := cmd.Flags().GetString("mode")
+	if mode != "compact" && mode != "capsule" && mode != "parse" {
+		return fmt.Errorf("invalid --mode %q (use compact|capsule|parse)", mode)
+	}
+
+	// Three input modes: child command (preferred), stdin (pipeline form),
+	// or error if neither is present. We never want to silently hang on a
+	// tty waiting for stdin that isn't coming.
+	var lines []string
+	var err error // child-command exit error; nil for the stdin path
+	if len(args) > 0 {
+		var fatalErr error
+		lines, err, fatalErr = readChildOutput(args)
+		if fatalErr != nil {
+			return fatalErr // child produced no output AND failed to start
+		}
+		// `err` may be non-nil if the child exited non-zero but still
+		// produced lines — keep going and compress what we got. The exit
+		// code propagation happens at the end.
+	} else {
+		stat, _ := os.Stdin.Stat()
+		if (stat.Mode() & os.ModeCharDevice) != 0 {
+			return fmt.Errorf("no input — pass `-- <command>` or pipe logs in via stdin\n" +
+				"  e.g. `codag wrap -- vercel logs --since=1h`\n" +
+				"       `cat /var/log/app.log | codag wrap`")
+		}
+		lines, err = readLines(os.Stdin)
+		if err != nil {
+			return fmt.Errorf("read stdin: %w", err)
+		}
+		if len(lines) == 0 {
+			return fmt.Errorf("stdin produced no log lines")
+		}
+		err = nil
+	}
+
+	level, _ := cmd.Flags().GetString("level")
+	service, _ := cmd.Flags().GetString("service")
+	incType, _ := cmd.Flags().GetString("incident-type")
+	asJSON, _ := cmd.Flags().GetBool("json")
+	quiet, _ := cmd.Flags().GetBool("quiet")
+
+	// If the child failed, nudge level up to error so the capsule doesn't say "all routine".
+	if err != nil && level == "info" {
+		level = "error"
+	}
+
+	client := resolveAPIClient(cmd)
+	inToks := totalTokens(lines)
+
+	switch mode {
+	case "parse":
+		stopSpinner := startSpinner("parsing", quiet)
+		resp, perr := client.Parse(lines)
+		stopSpinner()
+		if perr != nil {
+			return perr
+		}
+		outTokens := 0
+		for _, t := range resp.Templates {
+			outTokens += estTokens(t.RawTemplate)
+		}
+		if !quiet {
+			writeSummary(os.Stderr, "wrap/parse", inToks, outTokens, resp.Stats)
+		}
+		if asJSON {
+			return jsonOut(resp)
+		}
+		var b strings.Builder
+		for _, t := range resp.Templates {
+			fmt.Fprintln(&b, t.RawTemplate)
+		}
+		fmt.Print(b.String())
+
+	case "capsule":
+		records := linesToRecords(lines, level, service)
+		req := api.CapsuleRequest{Lines: records}
+		if incType != "" {
+			req.Metadata = map[string]interface{}{"incident_type": incType}
+		}
+		stopSpinner := startSpinner("compacting", quiet)
+		resp, cerr := client.Capsule(req)
+		stopSpinner()
+		if cerr != nil {
+			return cerr
+		}
+		raw, _ := json.Marshal(resp.Capsule)
+		if !quiet {
+			writeSummary(os.Stderr, "wrap/capsule", inToks, estTokens(string(raw)), resp.Stats)
+		}
+		return jsonOut(resp.Capsule)
+
+	default: // compact
+		records := linesToRecords(lines, level, service)
+		req := api.CapsuleRequest{Lines: records}
+		if incType != "" {
+			req.Metadata = map[string]interface{}{"incident_type": incType}
+		}
+		stopSpinner := startSpinner("compacting", quiet)
+		resp, cerr := client.Compact(req)
+		stopSpinner()
+		if cerr != nil {
+			return cerr
+		}
+		if !quiet {
+			writeSummary(os.Stderr, "wrap/compact", inToks, estTokens(resp.Text), resp.Stats)
+		}
+		if asJSON {
+			return jsonOut(resp)
+		}
+		fmt.Println(resp.Text)
+	}
+
+	// If the child failed, surface its exit code so callers/agents see it.
+	// (No-op for the stdin path — `err` is nil there.)
+	if err != nil {
+		if exitErr, ok := err.(*osexec.ExitError); ok {
+			os.Exit(exitErr.ExitCode())
+		}
+		return err
+	}
+	return nil
+}
+
+// readChildOutput runs `args[0] args[1:]...`, streams combined stdout +
+// stderr with incident-sized bounds, and returns:
+//   - lines:    log lines parsed from the child's combined output
+//   - runErr:   nil if the child succeeded; non-nil if it exited non-zero.
+//     When non-nil but lines is non-empty, the caller should
+//     STILL compress what we got (partial output during a child
+//     failure is often the most diagnostic content).
+//   - fatalErr: only set when there was no useful output at all (read
+//     failure, or child failed AND produced nothing). Callers
+//     return this immediately.
+func readChildOutput(args []string) (lines []string, runErr error, fatalErr error) {
+	lines, runErr = childexec.Collect(context.Background(), args[0], args[1:], wrapMaxLines, wrapTimeout)
+	if len(lines) == 0 {
+		if runErr != nil {
+			return nil, nil, fmt.Errorf("child command failed and produced no output: %w", runErr)
+		}
+		return nil, nil, fmt.Errorf("child command produced no log lines")
+	}
+	if errors.Is(runErr, context.DeadlineExceeded) {
+		runErr = nil
+	}
+	return lines, runErr, nil
+}
+
+func jsonOut(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}

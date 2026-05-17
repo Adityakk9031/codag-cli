@@ -1,0 +1,318 @@
+// Package api is a thin HTTP client for the templater server.
+// It speaks the same JSON shapes as server/models.py.
+//
+// Auth model (OAuth-only):
+//   - Every authenticated request sends `Authorization: Bearer <token>`.
+//     Tokens come from auth.EnsureFreshToken, which reads the OAuth
+//     access token from ~/.config/codag/config.json and refreshes it
+//     proactively when it's within 30s of expiry.
+//   - On a 401 response (server-side revocation, clock skew), the
+//     client makes ONE retry after auth.ForceRefresh. If that also
+//     returns 401, surface it to the caller — the user needs to
+//     run `codag auth login`.
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/codag-megalith/codag-cli/internal/auth"
+)
+
+// ErrUnauthenticated is returned when the server rejects auth and
+// refresh either failed or wasn't possible. Callers (notably the MCP
+// dispatcher) recognize this to emit a "run `codag auth login`" hint.
+var ErrUnauthenticated = errors.New("not signed in (or refresh failed); run `codag auth login`")
+
+// ErrQuotaExceeded is returned on a 429 from /v1/onboard/warm. The
+// onboard runner converts this to a clear "daily warm quota exceeded"
+// per-source row in the report rather than the generic "server returned
+// 429" string. The wrapped server detail (containing the remaining
+// quota count) is preserved for users who need the exact number.
+var ErrQuotaExceeded = errors.New("warm quota exceeded for today")
+
+// ErrBillingRequired is returned when the server blocks a metered call
+// because the org needs a billing action: out of included credits,
+// subscription past due, etc. Callers should surface a clear upgrade path
+// instead of leaking a raw 402.
+var ErrBillingRequired = errors.New("billing action required")
+
+// BillingError carries the machine-readable detail and server-suggested
+// upgrade path from a 402 response.
+type BillingError struct {
+	Detail      string
+	UpgradePath string
+	Body        string
+}
+
+func (e *BillingError) Error() string {
+	if e == nil {
+		return ErrBillingRequired.Error()
+	}
+	if e.Detail != "" {
+		return fmt.Sprintf("%s: %s", ErrBillingRequired, e.Detail)
+	}
+	if e.Body != "" {
+		return fmt.Sprintf("%s: %s", ErrBillingRequired, e.Body)
+	}
+	return ErrBillingRequired.Error()
+}
+
+func (e *BillingError) Unwrap() error {
+	return ErrBillingRequired
+}
+
+// HTTPError carries the server-returned status + body for callers that
+// want to branch on specific codes. Returned for any non-2xx that
+// isn't already mapped to a sentinel above.
+type HTTPError struct {
+	Status int
+	Body   string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("server returned %d: %s", e.Status, e.Body)
+}
+
+// Client wraps a base URL. Auth tokens are resolved per-request from
+// the OAuth refresher in cli/internal/auth.
+type Client struct {
+	BaseURL string
+	HTTP    *http.Client
+}
+
+// New returns a Client with sensible defaults.
+func New(baseURL string) *Client {
+	return &Client{
+		BaseURL: strings.TrimRight(baseURL, "/"),
+		HTTP: &http.Client{
+			Timeout: 5 * time.Minute, // long enough for a cold-start LLM call on a big batch
+		},
+	}
+}
+
+// Stats mirrors server/models.py:ParseStats
+type Stats struct {
+	LLMCalls  int `json:"llm_calls"`
+	CacheHits int `json:"cache_hits"`
+	Unmatched int `json:"unmatched"`
+	ElapsedMS int `json:"elapsed_ms"`
+}
+
+type Template struct {
+	TemplateID  string `json:"template_id"`
+	RawTemplate string `json:"raw_template"`
+}
+
+type ParsedLine struct {
+	Line        string `json:"line"`
+	TemplateID  string `json:"template_id,omitempty"`
+	RawTemplate string `json:"raw_template,omitempty"`
+	CacheHit    bool   `json:"cache_hit"`
+}
+
+type ParseResponse struct {
+	Templates []Template   `json:"templates"`
+	Parsed    []ParsedLine `json:"parsed"`
+	Stats     Stats        `json:"stats"`
+}
+
+// LineRecord matches server/models.py:LineRecord
+type LineRecord struct {
+	LineID    int    `json:"line_id"`
+	Message   string `json:"message"`
+	Level     string `json:"level,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
+	Service   string `json:"service,omitempty"`
+}
+
+type CapsuleRequest struct {
+	Lines    []LineRecord           `json:"lines"`
+	Metadata map[string]interface{} `json:"metadata,omitempty"`
+}
+
+type CapsuleResponse struct {
+	Capsule map[string]interface{} `json:"capsule"`
+	Stats   Stats                  `json:"stats"`
+}
+
+type CompactResponse struct {
+	Text  string `json:"text"`
+	Stats Stats  `json:"stats"`
+}
+
+// Parse calls POST /v1/parse.
+func (c *Client) Parse(lines []string) (*ParseResponse, error) {
+	var out ParseResponse
+	body := map[string]interface{}{"lines": lines}
+	if err := c.do("POST", "/v1/parse", body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Capsule calls POST /v1/capsule.
+func (c *Client) Capsule(req CapsuleRequest) (*CapsuleResponse, error) {
+	var out CapsuleResponse
+	if err := c.do("POST", "/v1/capsule", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Compact calls POST /v1/compact.
+func (c *Client) Compact(req CapsuleRequest) (*CompactResponse, error) {
+	var out CompactResponse
+	if err := c.do("POST", "/v1/compact", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Health calls GET /health.
+func (c *Client) Health() (map[string]interface{}, error) {
+	out := map[string]interface{}{}
+	if err := c.do("GET", "/health", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// WarmRequest matches server/models.py:WarmRequest.
+type WarmRequest struct {
+	Lines  []string `json:"lines"`
+	Source string   `json:"source"`
+}
+
+// WarmResponse matches server/models.py:WarmResponse.
+type WarmResponse struct {
+	Source         string `json:"source"`
+	TemplatesAdded int    `json:"templates_added"`
+	TemplatesTotal int    `json:"templates_total"`
+	LinesProcessed int    `json:"lines_processed"`
+	LLMCalls       int    `json:"llm_calls"`
+	CacheHits      int    `json:"cache_hits"`
+	ElapsedMS      int    `json:"elapsed_ms"`
+	QuotaRemaining int    `json:"quota_remaining"`
+}
+
+// WarmCache calls POST /v1/onboard/warm. Used by `codag onboard` to bulk
+// pre-populate the org's template_cache from historical user logs.
+func (c *Client) WarmCache(req WarmRequest) (*WarmResponse, error) {
+	var out WarmResponse
+	if err := c.do("POST", "/v1/onboard/warm", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) do(method, path string, body any, out any) error {
+	if c.BaseURL == "" {
+		return fmt.Errorf("server URL not configured (use --server, CODAG_SERVER, or `codag config set server <url>`)")
+	}
+
+	// Resolve the OAuth bearer token. /health and /oauth/* are anonymous;
+	// every other endpoint requires a token. Surface the underlying refresh
+	// error so users can tell "no token cached" apart from "refresh failed".
+	anonOK := path == "/health" || strings.HasPrefix(path, "/oauth/")
+	bearer, tokErr := auth.EnsureFreshToken()
+	if bearer == "" && !anonOK {
+		if tokErr != nil && !errors.Is(tokErr, auth.ErrNoRefresh) {
+			return fmt.Errorf("%w (%v)", ErrUnauthenticated, tokErr)
+		}
+		return ErrUnauthenticated
+	}
+
+	// Marshal body once — we may need to re-send it after a 401 retry.
+	var raw []byte
+	if body != nil {
+		var err error
+		raw, err = json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("marshal body: %w", err)
+		}
+	}
+
+	send := func(token string) (*http.Response, []byte, error) {
+		var reader io.Reader
+		if raw != nil {
+			reader = bytes.NewReader(raw)
+		}
+		req, err := http.NewRequest(method, c.BaseURL+path, reader)
+		if err != nil {
+			return nil, nil, fmt.Errorf("new request: %w", err)
+		}
+		if raw != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			return nil, nil, fmt.Errorf("http: %w", err)
+		}
+		defer resp.Body.Close()
+		respBody, _ := io.ReadAll(resp.Body)
+		return resp, respBody, nil
+	}
+
+	resp, respBody, err := send(bearer)
+	if err != nil {
+		return err
+	}
+
+	// 401 → try a single forced refresh + retry. Skip if we never had a
+	// token (no refresh credential).
+	if resp.StatusCode == http.StatusUnauthorized && bearer != "" {
+		newTok, refreshErr := auth.ForceRefresh()
+		if refreshErr != nil {
+			return ErrUnauthenticated
+		}
+		resp, respBody, err = send(newTok)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			return ErrUnauthenticated
+		}
+	}
+
+	if resp.StatusCode/100 != 2 {
+		body := strings.TrimSpace(string(respBody))
+		if resp.StatusCode == http.StatusPaymentRequired {
+			return &BillingError{
+				Detail:      responseDetail(body),
+				UpgradePath: resp.Header.Get("X-Codag-Upgrade"),
+				Body:        body,
+			}
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			// Wrap with the sentinel so callers can errors.Is(err, ErrQuotaExceeded).
+			return fmt.Errorf("%w: %s", ErrQuotaExceeded, body)
+		}
+		return &HTTPError{Status: resp.StatusCode, Body: body}
+	}
+	if out != nil {
+		if err := json.Unmarshal(respBody, out); err != nil {
+			return fmt.Errorf("decode response: %w", err)
+		}
+	}
+	return nil
+}
+
+func responseDetail(body string) string {
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(body), &payload); err == nil {
+		if detail, ok := payload["detail"].(string); ok {
+			return detail
+		}
+	}
+	return body
+}

@@ -1,0 +1,21 @@
+# Build outputs
+bin/
+dist/
+*.test
+coverage.out
+
+# Local configuration and secrets
+.env
+.env.*
+*.key
+*.pem
+
+# Go
+vendor/
+
+# OS/editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
