@@ -13,7 +13,11 @@ var (
 	BuildDate = "unknown"
 )
 
-var cmdStart time.Time
+var (
+	cmdStart    time.Time
+	cmdName     string
+	cmdFullPath string
+)
 
 var rootCmd = &cobra.Command{
 	Use:   "codag",
@@ -35,22 +39,33 @@ Quick start:
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		analytics.Init(Version)
 		cmdStart = time.Now()
+		cmdName = cmd.Name()
+		cmdFullPath = cmd.CommandPath()
 		analytics.Capture("cli_command_invoked", map[string]any{
-			"command":  cmd.Name(),
-			"fullpath": cmd.CommandPath(),
-		})
-	},
-	PersistentPostRun: func(cmd *cobra.Command, args []string) {
-		analytics.Capture("cli_command_completed", map[string]any{
-			"command":     cmd.Name(),
-			"fullpath":    cmd.CommandPath(),
-			"duration_ms": time.Since(cmdStart).Milliseconds(),
+			"command":  cmdName,
+			"fullpath": cmdFullPath,
 		})
 	},
 }
 
 func Execute() error {
 	err := rootCmd.Execute()
+	// Fire completion event regardless of success/failure. PersistentPostRun
+	// in cobra is skipped when RunE returns non-nil, so handle it here.
+	if cmdName != "" {
+		event := "cli_command_completed"
+		props := map[string]any{
+			"command":     cmdName,
+			"fullpath":    cmdFullPath,
+			"duration_ms": time.Since(cmdStart).Milliseconds(),
+			"ok":          err == nil,
+		}
+		if err != nil {
+			event = "cli_command_failed"
+			props["error"] = err.Error()
+		}
+		analytics.Capture(event, props)
+	}
 	analytics.Shutdown()
 	return err
 }
