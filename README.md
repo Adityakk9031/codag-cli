@@ -10,11 +10,13 @@ agents such as Claude Code, Codex, and Cursor.
 
 ## Install
 
-macOS/Linux binary:
+macOS/Linux/WSL:
 
 ```bash
-curl -fsSL https://codag.ai/install.sh | bash
+curl -fsSL https://codag.ai/install.sh | sh
 ```
+
+Native Windows binaries are still published as release ZIP files.
 
 From source:
 
@@ -29,6 +31,22 @@ With Go:
 
 ```bash
 go install github.com/codag-megalith/codag-cli@latest
+```
+
+The installer writes a bash completion script to
+`${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/codag` when the
+installed binary supports it. To enable completion manually in an existing bash
+session:
+
+```bash
+source <(codag completion bash)
+```
+
+To persist it yourself:
+
+```bash
+mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
+codag completion bash > "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/codag"
 ```
 
 ## Setup
@@ -53,6 +71,16 @@ codag config set telemetry off
 export CODAG_TELEMETRY=0
 ```
 
+The CLI checks GitHub for newer releases at most once per day when stderr is
+interactive. It skips MCP/log-output paths and only prints notices to stderr.
+Disable automatic notices with:
+
+```bash
+codag config set updates off
+# or for a single shell/session:
+export CODAG_UPDATE_CHECK=0
+```
+
 ## Core Commands
 
 | Command | Use |
@@ -69,6 +97,8 @@ export CODAG_TELEMETRY=0
 | `codag config <set|get|show>` | Manage local CLI configuration. |
 | `codag help-llm` | Print an agent-pasteable usage guide. |
 | `codag version` | Print the CLI version. |
+| `codag update` | Check whether a newer CLI release is available. |
+| `codag completion bash` | Generate a bash completion script. |
 
 ## Examples
 
@@ -113,24 +143,44 @@ to the configured Codag API server for compression. Provider credentials used by
 local source connectors stay in your local Codag config unless a provider API
 request itself requires them.
 
+When you are not signed in, `codag wrap` in the default compact mode falls back
+to the hosted free deterministic templating path. The CLI mints and stores a
+server-issued anonymous `cda_...` token, calls `/v1/free/compact`, and reuses the
+token until you log in. Anonymous `--mode capsule` and `--mode parse` still
+require login because those modes use the authenticated inference pipeline.
+
 Use `CODAG_SERVER` or `codag config set server <url>` to point the CLI at a
 self-hosted, staging, or local API.
 
 The CLI records opt-out usage telemetry through PostHog by default. Events cover
 command names, command paths, duration, CLI version, OS/architecture, setup
 flags, and aggregate wrap metrics such as input line count, token estimates, and
-compression ratio. Telemetry does not include raw log lines, provider
-credentials, OAuth tokens, or local config contents. After login, telemetry may
-be associated with the signed-in Codag account. Disable it with
+compression ratio. Failure events include stable error categories and status or
+exit codes, not raw error messages. Telemetry does not include raw log lines,
+provider credentials, OAuth tokens, or local config contents. After login,
+telemetry may be associated with the signed-in Codag account. Disable it with
 `codag config set telemetry off` or `CODAG_TELEMETRY=0`.
+
+Disabling telemetry also sends `X-Codag-Retention: off` on hosted free compact
+requests, so the server records metadata-only anonymous usage instead of
+retaining encrypted raw log lines.
+
+Automatic update checks call the public GitHub latest-release endpoint and store
+only the last check time/latest version in local config. They can be disabled
+with `codag config set updates off` or `CODAG_UPDATE_CHECK=0`.
 
 ## Development
 
 ```bash
 make test
 make build
+make build-all
 ./bin/codag --help
 ```
+
+`make build-all` cross-compiles macOS, Linux, and Windows binaries for amd64 and
+arm64 into `dist/`, with `.tar.gz` archives for macOS/Linux, `.zip` archives for
+Windows, and `checksums.txt`.
 
 The project is intentionally small: a Go CLI, HTTP client, OAuth device-flow
 auth, MCP server, and provider/source helpers.

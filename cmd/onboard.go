@@ -40,9 +40,7 @@ Examples:
   codag onboard --otlp --duration 10m  # spin up an OTLP/HTTP receiver
   codag onboard --files test4.log      # warm from local files (no creds)
 
-Idempotent — re-runs are cheap thanks to ON CONFLICT DO UPDATE on the
-server. Re-running with --since defaulting to "delta since last onboard"
-is the v2 nice-to-have.`,
+Re-running is safe; the server de-duplicates learned templates.`,
 	RunE: runOnboard,
 }
 
@@ -112,9 +110,7 @@ func runOnboard(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	// Show the plan one more time so the user sees the cost before we
-	// start charging it. Skip the prompt — the user already opted in by
-	// running the command. The pre-flight is informational.
+	// Show the plan one more time before upload.
 	plans := onboard.PlanFor(selected, cfg, opts)
 	fmt.Print(onboard.FormatPlan(plans))
 	if scrubPII {
@@ -142,9 +138,6 @@ func runOnboard(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// selectSources resolves the --source flag against the detected set.
-// Empty flag → all detected sources. Comma-list → the named ones (skipping
-// any not registered or not detected, with a stderr warning).
 func selectSources(all []onboard.Source, flag string, cfg *config.Config) []onboard.Source {
 	if strings.TrimSpace(flag) == "" {
 		var detected []onboard.Source

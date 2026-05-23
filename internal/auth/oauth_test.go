@@ -159,6 +159,47 @@ func TestEndToEnd_DeviceFlowAndAutoRefresh(t *testing.T) {
 	}
 }
 
+func TestVerificationURLBuildsQuerySafely(t *testing.T) {
+	got := auth.VerificationURL(&auth.DeviceCode{
+		VerificationURI: "https://console.example.test/cli-auth?existing=1",
+		UserCode:        "ABCD 1234",
+	})
+	want := "https://console.example.test/cli-auth?code=ABCD+1234&existing=1"
+	if got != want {
+		t.Fatalf("VerificationURL = %q, want %q", got, want)
+	}
+}
+
+func TestRequestDeviceCodeIncludesAnonymousToken(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := config.Save(&config.Config{AnonymousToken: "cda_login-link"}); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oauth/device/code" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		_ = r.ParseForm()
+		if got := r.FormValue("anonymous_token"); got != "cda_login-link" {
+			t.Fatalf("anonymous_token = %q, want cda_login-link", got)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"device_code":      "DC-1",
+			"user_code":        "ABCD-1234",
+			"verification_uri": "http://example.test/cli-auth",
+			"interval":         1,
+			"expires_in":       60,
+		})
+	}))
+	defer srv.Close()
+
+	endpoints := auth.Endpoints{Server: srv.URL, HTTP: srv.Client()}
+	if _, err := endpoints.RequestDeviceCode(); err != nil {
+		t.Fatalf("RequestDeviceCode: %v", err)
+	}
+}
+
 // validBearer returns true if the request's Authorization header is
 // `Bearer <one of the listed tokens>`.
 func validBearer(r *http.Request, allowed ...string) bool {

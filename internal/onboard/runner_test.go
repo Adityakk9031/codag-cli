@@ -185,7 +185,7 @@ func TestRunner_PartialFailureSurfacesInStats(t *testing.T) {
 func TestRunner_QuotaErrorReportedCleanly(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"detail":"warm quota exceeded: org has 0 of 5 lines/day remaining"}`))
+		_, _ = w.Write([]byte(`{"detail":"warm quota exceeded: org has 0.0 MB of 50.0 MB/day remaining"}`))
 	}))
 	defer srv.Close()
 	client := authedClient(t, srv.URL)

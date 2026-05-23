@@ -78,7 +78,7 @@ func stream(ctx context.Context, cmd string, args []string, maxLines int, emitSt
 		ctx = context.Background()
 	}
 
-	c := exec.CommandContext(ctx, cmd, args...)
+	c := exec.CommandContext(ctx, cmd, args...) // #nosec G204 -- codag intentionally wraps user-selected log commands without invoking a shell.
 	stdout, err := c.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("stdout pipe: %w", err)

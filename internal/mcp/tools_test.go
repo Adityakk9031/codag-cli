@@ -57,11 +57,22 @@ func TestValidateLogCommand_RejectsSensitiveLocalFiles(t *testing.T) {
 		{"head", []string{"/Users/alice/.aws/credentials"}},
 		{"zcat", []string{"/tmp/prod-cert.pem"}},
 		{"cat", []string{"/Users/alice/.kube/config"}},
+		{"tail", []string{"--files0-from=/Users/alice/.ssh/id_rsa"}},
 	}
 	for _, c := range cases {
 		if err := validateLogCommand(c.bin, c.args); err == nil {
 			t.Fatalf("%s %v accepted; want rejection", c.bin, c.args)
 		}
+	}
+}
+
+func TestReadNonEmptyLinesCapsInput(t *testing.T) {
+	lines, err := readNonEmptyLines(strings.NewReader("a\n\nb\nc\n"), 2)
+	if err != nil {
+		t.Fatalf("readNonEmptyLines: %v", err)
+	}
+	if got := strings.Join(lines, ","); got != "a,b" {
+		t.Fatalf("lines = %q, want a,b", got)
 	}
 }
 

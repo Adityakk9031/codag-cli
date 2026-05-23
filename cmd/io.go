@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -41,25 +40,6 @@ func readLines(r io.Reader) ([]string, error) {
 		}
 	}
 	return out, scanner.Err()
-}
-
-// readLinesFromArgs picks the input source: --file > stdin.
-func readLinesFromArgs(cmd *cobra.Command) ([]string, error) {
-	file, _ := cmd.Flags().GetString("file")
-	if file != "" {
-		f, err := os.Open(file)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return readLines(f)
-	}
-	// Refuse to block forever on a tty with no stdin redirected.
-	stat, _ := os.Stdin.Stat()
-	if (stat.Mode() & os.ModeCharDevice) != 0 {
-		return nil, fmt.Errorf("no input — pipe logs in or pass --file")
-	}
-	return readLines(os.Stdin)
 }
 
 // linesToRecords turns plain text lines into LineRecord with sequential ids.

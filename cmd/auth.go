@@ -53,7 +53,7 @@ var authRefreshCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("✓ token refreshed (%s…%s)\n", tok[:6], tok[len(tok)-4:])
+		fmt.Printf("✓ token refreshed (%s)\n", maskToken(tok))
 		return nil
 	},
 }
@@ -85,7 +85,7 @@ func printAuthStatus() error {
 		return nil
 	}
 	fmt.Printf("server:        %s\n", server)
-	fmt.Printf("access token:  %s…%s\n", cfg.AccessToken[:6], cfg.AccessToken[len(cfg.AccessToken)-4:])
+	fmt.Printf("access token:  %s\n", maskToken(cfg.AccessToken))
 	if cfg.ExpiresAt > 0 {
 		ttl := time.Until(time.Unix(cfg.ExpiresAt, 0))
 		if ttl > 0 {
@@ -119,10 +119,7 @@ func RunDeviceLogin() error {
 	if err != nil {
 		return fmt.Errorf("start device flow: %w", err)
 	}
-	url := dc.VerificationURIComplete
-	if url == "" {
-		url = dc.VerificationURI + "?code=" + dc.UserCode
-	}
+	url := auth.VerificationURL(dc)
 	fmt.Println()
 	fmt.Println("Opening your browser to sign in to codag…")
 	fmt.Println()
@@ -178,4 +175,11 @@ func init() {
 	authCmd.AddCommand(authLogoutCmd)
 	authCmd.AddCommand(authRefreshCmd)
 	authCmd.AddCommand(authStatusCmd)
+}
+
+func maskToken(tok string) string {
+	if len(tok) <= 10 {
+		return "****"
+	}
+	return tok[:6] + "…" + tok[len(tok)-4:]
 }

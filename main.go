@@ -1,7 +1,3 @@
-// codag — token-efficient log compression for coding agents.
-// Wraps log commands like `vercel logs`, `railway logs`, `aws logs`, etc.
-// and replaces noisy raw output with a compact summary the agent can paste
-// into its context.
 package main
 
 import (

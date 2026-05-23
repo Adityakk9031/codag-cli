@@ -1,17 +1,3 @@
-// Package setup implements `codag setup` — the one-shot installer that
-// gets a developer from "binary on PATH" to "MCP-aware agents pulling
-// codag for log work" with auth wired up.
-//
-// Four phases, in order:
-//  1. codag account auth — without it, the server can't compact.
-//  2. Detect installed agents (Claude Code, Cursor, Codex) and
-//     register the MCP server in each one's config.
-//  3. Optional per-provider API keys (Datadog, Sentry, etc.) for
-//     tools that hit cloud APIs rather than local CLIs.
-//  4. Optional historical-log pre-warm after showing the estimated cost.
-//
-// Idempotent: re-running clobbers stale binary paths, refreshes auth,
-// and merges into existing MCP config without losing other entries.
 package setup
 
 import (
@@ -19,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -199,23 +184,18 @@ func stepAgents(opts Options) error {
 func stepProviders(opts Options) error {
 	fmt.Println()
 	fmt.Println(bold("[3/4] provider auth (optional)"))
-	fmt.Println("  These tools work via your existing local CLI auth (no codag-side")
-	fmt.Println("  config needed):")
-	fmt.Println(dim("    tail_vercel       requires `vercel login`"))
-	fmt.Println(dim("    tail_kubernetes   requires `kubectl config`"))
-	fmt.Println(dim("    tail_aws_logs     requires `aws sso login` / `aws configure`"))
-	fmt.Println(dim("    tail_gh_actions   requires `gh auth login`"))
-	fmt.Println(dim("    tail_docker       requires Docker daemon access"))
-	fmt.Println()
-	fmt.Println("  These tools hit provider APIs and need codag-side keys:")
-	for _, p := range cloudProviders {
-		fmt.Printf("    %s%-18s%s %s\n", dim(""), p.Name, dim(""), dim(p.AuthHint))
-	}
-	fmt.Println()
-	if !confirm("  Configure cloud-provider API keys now?", false) {
-		fmt.Println(dim("  skipped — set later via `codag config set <provider>.<key> <value>`"))
+	fmt.Println("  Skip this unless you want Codag to fetch directly from SaaS APIs.")
+	fmt.Println(dim("  Local CLIs already use your existing vercel/kubectl/aws/gh/docker auth."))
+	if !confirm("  Configure provider API keys now?", false) {
+		fmt.Println(dim("  skipped — set later via `codag setup` or `codag config set <provider>.<key> <value>`"))
 		return nil
 	}
+	fmt.Println()
+	fmt.Println("  Provider APIs that need keys:")
+	for _, p := range cloudProviders {
+		fmt.Printf("    %-22s %s\n", p.Name, dim(p.AuthHint))
+	}
+	fmt.Println()
 	cfg, _ := config.Load()
 	if cfg == nil {
 		cfg = &config.Config{}
@@ -274,6 +254,12 @@ func stepProviders(opts Options) error {
 func stepWarm(opts Options) error {
 	fmt.Println()
 	fmt.Println(bold("[4/4] pre-warm template cache (optional)"))
+	fmt.Println("  Optional. This scans configured sources and sends recent scrubbed logs")
+	fmt.Println("  to your Codag server so future grouping starts warmer.")
+	if !confirm("  Scan and pre-warm now?", false) {
+		fmt.Println(dim("  skipped — run `codag onboard` later when ready."))
+		return nil
+	}
 	cfg, _ := config.Load()
 	if cfg == nil {
 		cfg = &config.Config{}
@@ -300,7 +286,7 @@ func stepWarm(opts Options) error {
 	fmt.Print(onboard.FormatPlan(plans))
 	fmt.Println(dim("  This sends recent log lines to your codag server with PII scrub ON"))
 	fmt.Println(dim("  (emails, IPv4 addresses, long hex tokens, and bearer tokens)."))
-	if !confirm("  Pre-warm now?", false) {
+	if !confirm("  Continue with pre-warm?", false) {
 		fmt.Println(dim("  Skipped — run `codag onboard` later when ready."))
 		return nil
 	}
@@ -358,6 +344,3 @@ func dim(s string) string    { return "\x1b[2m" + s + "\x1b[0m" }
 func green(s string) string  { return "\x1b[32m" + s + "\x1b[0m" }
 func yellow(s string) string { return "\x1b[33m" + s + "\x1b[0m" }
 func red(s string) string    { return "\x1b[31m" + s + "\x1b[0m" }
-
-// suppress unused-import lint if exec turns out to not be needed elsewhere
-var _ = exec.Command

@@ -1,37 +1,27 @@
-# Release Setup
+# Release
 
-## Prerequisites
-
-1. **Create GitHub repo** — `codag-megalith/codag-cli` (public)
-
-## DNS Setup
-
-Point `codag.ai/install.sh` to the raw install script. Options:
-
-- **Redirect**: `codag.ai/install.sh` → `https://raw.githubusercontent.com/codag-megalith/codag-cli/main/install.sh`
-- **Or serve directly** from your site/CDN
-
-## First Release
+Releases are cut from git tags that start with `v`.
 
 ```bash
-git init && git add . && git commit -m "initial commit"
-git remote add origin git@github.com:codag-megalith/codag-cli.git
-git push -u origin main
 git tag v0.1.5
 git push origin v0.1.5
 ```
 
-The tag push triggers `.github/workflows/release.yml` → GoReleaser:
-- Builds binaries for linux/darwin/windows (amd64 + arm64)
-- Generates `checksums.txt` (SHA256)
-- Creates a GitHub Release with binaries + checksums
+The tag push runs `.github/workflows/release.yml`, which builds Linux, macOS,
+and Windows binaries with GoReleaser and publishes checksums.
 
-## Users Install Via
+Keep the installer URLs pointed at the repo scripts:
+
+- `https://codag.ai/install.sh` -> `install.sh`
+
+Users install or upgrade on macOS/Linux/WSL with:
 
 ```bash
-curl -fsSL https://codag.ai/install.sh | bash
+curl -fsSL https://codag.ai/install.sh | sh
 ```
 
-## Upgrading
+The installed binary can check for new releases with:
 
-Re-run `curl -fsSL https://codag.ai/install.sh | bash` to replace the local binary with the latest GitHub Release.
+```bash
+codag update
+```

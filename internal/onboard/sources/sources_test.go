@@ -3,11 +3,8 @@ package sources
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,48 +59,6 @@ func TestDatadog_Detect_RequiresBothKeys(t *testing.T) {
 	}
 }
 
-// TestDatadog_Fetch_PaginatesViaCursor uses a stub server to verify the
-// adapter reads `meta.page.after`, threads it back into the next request,
-// and stops when the cursor goes empty.
-func TestDatadog_Fetch_PaginatesViaCursor(t *testing.T) {
-	pages := [][]string{
-		{"line A1", "line A2"},
-		{"line B1"},
-	}
-	var hits int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		idx := atomic.AddInt32(&hits, 1) - 1
-		if int(idx) >= len(pages) {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		var data []map[string]any
-		for _, line := range pages[idx] {
-			data = append(data, map[string]any{"attributes": map[string]any{"message": line}})
-		}
-		after := "cursor-next"
-		if int(idx) == len(pages)-1 {
-			after = ""
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": data,
-			"meta": map[string]any{"page": map[string]any{"after": after}},
-		})
-	}))
-	defer srv.Close()
-
-	// Override the constant'd Datadog URL via DD_SITE — we strip "api."
-	// prefix that the adapter prepends, so spoof a host that survives.
-	// Easier: monkey-patch by env, recompile? We don't have that path.
-	// Instead, point DD_SITE at a fake site and let the test fail with
-	// connection-refused for the real hostname — meaning we can't
-	// fully test the request URL here. Skip in that case.
-	t.Skip("Datadog Fetch URL is hardcoded; tested via TestDatadogResponseShape instead")
-}
-
-// TestDatadogResponseShape verifies the response decoder field tags
-// match Datadog's actual schema. Run if the adapter's struct tags drift,
-// the test catches it without needing a live API.
 func TestDatadogResponseShape(t *testing.T) {
 	raw := `{
 		"data": [
@@ -274,6 +229,48 @@ func TestOTLP_DetectRejectsBadDuration(t *testing.T) {
 	}
 	if !strings.Contains(hint, "invalid") {
 		t.Fatalf("hint should explain invalid duration, got %q", hint)
+	}
+}
+
+func TestOTLPListenAddrDefaultsToLocalhost(t *testing.T) {
+	t.Setenv("CODAG_ONBOARD_OTLP_ADDR", "")
+	t.Setenv("CODAG_ONBOARD_OTLP_PORT", "")
+	if got := otlpListenAddr(); got != "127.0.0.1:4318" {
+		t.Fatalf("otlpListenAddr = %q, want 127.0.0.1:4318", got)
+	}
+}
+
+func TestBetterStackDetectRejectsUnsafeSourceName(t *testing.T) {
+	t.Setenv("CODAG_BETTERSTACK_SOURCE", "logs;DROP TABLE logs")
+	cfg := &config.Config{Providers: map[string]config.ProviderAuth{
+		"betterstack": {APIKey: "token"},
+	}}
+	ok, hint := (betterStackSource{}).Detect(cfg)
+	if ok {
+		t.Fatal("betterstack source should reject unsafe table names")
+	}
+	if !strings.Contains(hint, "letters") {
+		t.Fatalf("hint should explain safe characters, got %q", hint)
+	}
+}
+
+func TestNewRelicDetectRequiresNumericAccountID(t *testing.T) {
+	cfg := &config.Config{Providers: map[string]config.ProviderAuth{
+		"newrelic": {APIKey: "key", Org: "123) { bad"},
+	}}
+	ok, hint := (newrelicSource{}).Detect(cfg)
+	if ok {
+		t.Fatal("newrelic source should reject non-numeric account IDs")
+	}
+	if !strings.Contains(hint, "numeric") {
+		t.Fatalf("hint should explain numeric account ID, got %q", hint)
+	}
+}
+
+func TestEscapeSingleQuoted(t *testing.T) {
+	got := escapeSingleQuoted(`logs'\prod`)
+	if got != `logs\'\\prod` {
+		t.Fatalf("escapeSingleQuoted = %q", got)
 	}
 }
 

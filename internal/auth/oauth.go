@@ -1,33 +1,6 @@
-// Package auth implements the OAuth 2.0 device-code flow that `codag setup`
-// and `codag auth login` use to sign a user in via their browser, plus the
-// single-flight refresh middleware that the api.Client uses to handle
-// expired tokens transparently.
-//
-// Device flow (RFC 8628), in plain English:
-//
-//  1. CLI POSTs /oauth/device/code; server returns a short user_code
-//     ("ABCD-1234"), an internal device_code, and a verification_uri.
-//  2. CLI prints the verification_uri (with the user_code prefilled in
-//     a query param) and tries to open the user's browser.
-//  3. CLI polls /oauth/token with the device_code every `interval`
-//     seconds. Server returns 200 once the user finishes the browser
-//     login, with {access_token, refresh_token, expires_in, user, org}.
-//
-// Refresh flow:
-//
-//  1. api.Client issues a request with the access token.
-//  2. If server returns 401, single-flight refresh fires: the first
-//     goroutine to enter the refresh path POSTs /oauth/token with
-//     grant_type=refresh_token; concurrent goroutines wait on the same
-//     result. The new tokens are persisted via config.Save.
-//  3. The original request retries once with the new access token.
-//
-// Tests: every external call goes through Endpoints, which can be
-// rewritten in tests against an httptest.Server (see oauth_test.go).
 package auth
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +14,8 @@ import (
 
 	"github.com/codag-megalith/codag-cli/internal/config"
 )
+
+const maxAuthResponseBody = 1 << 20
 
 // Endpoints centralizes the URLs we hit so tests can override.
 type Endpoints struct {
@@ -83,15 +58,22 @@ type TokenResponse struct {
 
 // RequestDeviceCode kicks off a device-flow handshake.
 func (e Endpoints) RequestDeviceCode() (*DeviceCode, error) {
-	resp, err := e.HTTP.PostForm(e.Server+"/oauth/device/code", url.Values{
+	form := url.Values{
 		"client_id": {"codag-cli"},
 		"scope":     {"capsule:read capsule:write"},
-	})
+	}
+	if cfg, err := config.Load(); err == nil && cfg != nil && cfg.AnonymousToken != "" {
+		form.Set("anonymous_token", cfg.AnonymousToken)
+	}
+	resp, err := e.HTTP.PostForm(e.Server+"/oauth/device/code", form)
 	if err != nil {
 		return nil, fmt.Errorf("request device code: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readAuthBody(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read device-code response: %w", err)
+	}
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("device-code endpoint returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -124,8 +106,11 @@ func (e Endpoints) PollToken(dc *DeviceCode) (*TokenResponse, error) {
 		if err != nil {
 			return nil, fmt.Errorf("poll token: %w", err)
 		}
-		body, _ := io.ReadAll(resp.Body)
+		body, err := readAuthBody(resp.Body)
 		_ = resp.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read token response: %w", err)
+		}
 		if resp.StatusCode == 200 {
 			var tr TokenResponse
 			if err := json.Unmarshal(body, &tr); err != nil {
@@ -171,7 +156,10 @@ func (e Endpoints) Refresh(refreshToken string) (*TokenResponse, error) {
 		return nil, fmt.Errorf("refresh token: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readAuthBody(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read refresh response: %w", err)
+	}
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("refresh failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -197,7 +185,10 @@ func (e Endpoints) Whoami(accessToken string) (map[string]any, error) {
 		return nil, fmt.Errorf("whoami: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readAuthBody(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read whoami response: %w", err)
+	}
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("whoami returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -248,23 +239,52 @@ func ClearTokens() error {
 // error if launch wasn't attempted (e.g. headless env) — callers always
 // also print the URL so the user can paste it manually.
 func OpenBrowser(url string) {
+	if !isBrowserURL(url) {
+		return
+	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", url)
+		cmd = exec.Command("open", url) // #nosec G204 -- URL is validated and passed without a shell.
 	case "linux":
-		cmd = exec.Command("xdg-open", url)
+		cmd = exec.Command("xdg-open", url) // #nosec G204 -- URL is validated and passed without a shell.
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url) // #nosec G204 -- URL is validated and passed without a shell.
 	default:
 		return
 	}
 	_ = cmd.Start()
 }
 
-// PostFormCompat — kept for tests that don't want to use HTTP.PostForm
-// directly. Currently unused outside; documented because it's the
-// natural extension point if a test wants to inject a different transport.
-func PostFormCompat(c *http.Client, u string, vals url.Values) (*http.Response, error) {
-	return c.Post(u, "application/x-www-form-urlencoded", bytes.NewBufferString(vals.Encode()))
+func isBrowserURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "http"
+}
+
+func VerificationURL(dc *DeviceCode) string {
+	if dc.VerificationURIComplete != "" {
+		return dc.VerificationURIComplete
+	}
+	u, err := url.Parse(dc.VerificationURI)
+	if err != nil {
+		return dc.VerificationURI
+	}
+	q := u.Query()
+	q.Set("code", dc.UserCode)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func readAuthBody(r io.Reader) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxAuthResponseBody+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxAuthResponseBody {
+		return body[:maxAuthResponseBody], fmt.Errorf("body exceeds %d bytes", maxAuthResponseBody)
+	}
+	return body, nil
 }

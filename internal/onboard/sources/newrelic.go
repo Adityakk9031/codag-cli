@@ -25,6 +25,9 @@ func (newrelicSource) Detect(cfg *config.Config) (bool, string) {
 	if pa.APIKey == "" || pa.Org == "" {
 		return false, "newrelic user key + account ID not set: run `codag setup`"
 	}
+	if !isDecimalID(pa.Org) {
+		return false, "newrelic account ID must be numeric"
+	}
 	return true, ""
 }
 
@@ -45,6 +48,9 @@ type nrgqlResp struct {
 
 func (newrelicSource) Fetch(ctx context.Context, cfg *config.Config, opts onboard.FetchOpts) (<-chan string, error) {
 	pa := cfg.Providers["newrelic"]
+	if !isDecimalID(pa.Org) {
+		return nil, fmt.Errorf("newrelic account ID must be numeric")
+	}
 	endpoint := newrelicGraphQLUS
 	if strings.EqualFold(getenv("NEW_RELIC_REGION"), "EU") {
 		endpoint = newrelicGraphQLEU

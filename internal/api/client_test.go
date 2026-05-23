@@ -1,9 +1,11 @@
 package api_test
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,5 +48,96 @@ func TestClientMapsPaymentRequiredToBillingError(t *testing.T) {
 	}
 	if bill.UpgradePath != "/dashboard/billing" {
 		t.Fatalf("upgrade path = %q", bill.UpgradePath)
+	}
+}
+
+func TestCompactFallsBackToFreeAnonymousPath(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	var tokenMints int32
+	var freeCalls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/anonymous/token":
+			atomic.AddInt32(&tokenMints, 1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      "cda_test-token",
+				"token_type": "Bearer",
+			})
+		case "/v1/free/compact":
+			atomic.AddInt32(&freeCalls, 1)
+			if got := r.Header.Get("Authorization"); got != "Bearer cda_test-token" {
+				t.Fatalf("Authorization = %q, want anonymous bearer", got)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"text":  "[x1] error <*>",
+				"stats": map[string]any{"elapsed_ms": 4},
+			})
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := api.New(srv.URL)
+	resp, err := c.Compact(api.CapsuleRequest{
+		Lines: []api.LineRecord{{LineID: 0, Message: "error 42"}},
+	})
+	if err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if resp.Text != "[x1] error <*>" {
+		t.Fatalf("Text = %q", resp.Text)
+	}
+	if tokenMints != 1 || freeCalls != 1 {
+		t.Fatalf("tokenMints=%d freeCalls=%d, want 1/1", tokenMints, freeCalls)
+	}
+
+	resp, err = c.Compact(api.CapsuleRequest{
+		Lines: []api.LineRecord{{LineID: 0, Message: "error 43"}},
+	})
+	if err != nil {
+		t.Fatalf("second Compact: %v", err)
+	}
+	if tokenMints != 1 || freeCalls != 2 {
+		t.Fatalf("token should be reused; tokenMints=%d freeCalls=%d", tokenMints, freeCalls)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AnonymousToken != "cda_test-token" {
+		t.Fatalf("AnonymousToken = %q", cfg.AnonymousToken)
+	}
+}
+
+func TestFreeCompactSendsRetentionOptOutHeader(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := config.Save(&config.Config{
+		AnonymousToken:  "cda_existing",
+		TelemetryOptOut: true,
+	}); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/free/compact" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		if got := r.Header.Get("X-Codag-Retention"); got != "off" {
+			t.Fatalf("X-Codag-Retention = %q, want off", got)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"text":  "[x1] error",
+			"stats": map[string]any{},
+		})
+	}))
+	defer srv.Close()
+
+	c := api.New(srv.URL)
+	if _, err := c.FreeCompact(api.CapsuleRequest{
+		Lines: []api.LineRecord{{LineID: 0, Message: "error"}},
+	}); err != nil {
+		t.Fatalf("FreeCompact: %v", err)
 	}
 }

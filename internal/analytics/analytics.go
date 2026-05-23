@@ -77,7 +77,7 @@ func Capture(event string, props map[string]any) {
 		Set("codag_version", version).
 		Set("os", runtime.GOOS).
 		Set("arch", runtime.GOARCH)
-	for k, v := range props {
+	for k, v := range sanitizeProps(props) {
 		p.Set(k, v)
 	}
 	_ = client.Enqueue(posthog.Capture{
@@ -85,6 +85,17 @@ func Capture(event string, props map[string]any) {
 		Event:      event,
 		Properties: p,
 	})
+}
+
+func sanitizeProps(props map[string]any) map[string]any {
+	clean := make(map[string]any, len(props))
+	for k, v := range props {
+		if k == "error" {
+			continue
+		}
+		clean[k] = v
+	}
+	return clean
 }
 
 // Identify links the anonymous CLI distinct_id to a server user id once the

@@ -61,7 +61,7 @@ var wrapCmd = &cobra.Command{
 	Short: "Compress logs from a command, a file, or stdin into an incident capsule",
 	Long: `Three input shapes, one command:
 
-  1. Wrap a child command (most common; what agents call):
+  1. Wrap a child command:
        $ codag wrap -- vercel logs --since 1h
        $ codag wrap -- aws logs tail /aws/lambda/my-fn --since 30m
        $ codag wrap -- kubectl logs my-pod -n prod --tail=1000
@@ -73,7 +73,7 @@ var wrapCmd = &cobra.Command{
        $ vercel logs --since 1h | codag wrap
        $ cat /var/log/app.log  | codag wrap --service api
 
-In all three cases the result is a compact agent-readable incident
+In all three cases the result is a compact incident
 capsule. Use --mode capsule for the structured JSON or --mode parse for
 the raw templater output.`,
 	RunE: runWrap,
@@ -92,9 +92,6 @@ func runWrap(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid --mode %q (use compact|capsule|parse)", mode)
 	}
 
-	// Three input modes: child command (preferred), stdin (pipeline form),
-	// or error if neither is present. We never want to silently hang on a
-	// tty waiting for stdin that isn't coming.
 	var lines []string
 	var err error // child-command exit error; nil for the stdin path
 	if len(args) > 0 {
@@ -129,7 +126,6 @@ func runWrap(cmd *cobra.Command, args []string) error {
 	asJSON, _ := cmd.Flags().GetBool("json")
 	quiet, _ := cmd.Flags().GetBool("quiet")
 
-	// If the child failed, nudge level up to error so the capsule doesn't say "all routine".
 	if err != nil && level == "info" {
 		level = "error"
 	}
@@ -214,6 +210,14 @@ func runWrap(cmd *cobra.Command, args []string) error {
 
 	if apiErr != nil {
 		analytics.Capture("cli_wrap_failed", wrapEventProps(mode, hadChild, inToks, 0, time.Since(wrapStart), len(lines), apiErr))
+		if errors.Is(apiErr, api.ErrUnauthenticated) {
+			switch mode {
+			case "capsule":
+				return fmt.Errorf("--mode capsule requires signing in; run `codag auth login`")
+			case "parse":
+				return fmt.Errorf("--mode parse requires signing in; run `codag auth login`")
+			}
+		}
 		return apiErr
 	}
 	analytics.Capture("cli_wrap_completed", wrapEventProps(mode, hadChild, inToks, outToks, time.Since(wrapStart), len(lines), nil))
@@ -229,16 +233,6 @@ func runWrap(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// readChildOutput runs `args[0] args[1:]...`, streams combined stdout +
-// stderr with incident-sized bounds, and returns:
-//   - lines:    log lines parsed from the child's combined output
-//   - runErr:   nil if the child succeeded; non-nil if it exited non-zero.
-//     When non-nil but lines is non-empty, the caller should
-//     STILL compress what we got (partial output during a child
-//     failure is often the most diagnostic content).
-//   - fatalErr: only set when there was no useful output at all (read
-//     failure, or child failed AND produced nothing). Callers
-//     return this immediately.
 func readChildOutput(args []string) (lines []string, runErr error, fatalErr error) {
 	lines, runErr = childexec.Collect(context.Background(), args[0], args[1:], wrapMaxLines, wrapTimeout)
 	if len(lines) == 0 {
@@ -277,7 +271,7 @@ func wrapEventProps(mode string, hadChild bool, inToks, outToks int, dur time.Du
 		}
 	}
 	if err != nil {
-		props["error"] = err.Error()
+		addTelemetryError(props, err)
 	}
 	return props
 }

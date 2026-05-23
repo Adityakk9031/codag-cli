@@ -17,14 +17,14 @@ var configCmd = &cobra.Command{
 
 var configSetCmd = &cobra.Command{
 	Use:   "set <key> <value>",
-	Short: "Set a config value (server, telemetry)",
+	Short: "Set a config value (server, telemetry, updates)",
 	Args:  cobra.ExactArgs(2),
 	RunE:  runConfigSet,
 }
 
 var configGetCmd = &cobra.Command{
 	Use:   "get <key>",
-	Short: "Print a config value (server, telemetry)",
+	Short: "Print a config value (server, telemetry, updates)",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runConfigGet,
 }
@@ -60,10 +60,19 @@ func runConfigSet(_ *cobra.Command, args []string) error {
 		default:
 			return fmt.Errorf("telemetry: expected on|off, got %q", val)
 		}
+	case "updates", "update-check", "update_check":
+		switch strings.ToLower(val) {
+		case "on", "true", "1", "yes":
+			c.UpdateCheckOptOut = false
+		case "off", "false", "0", "no":
+			c.UpdateCheckOptOut = true
+		default:
+			return fmt.Errorf("updates: expected on|off, got %q", val)
+		}
 	case "api-key", "api_key":
 		return fmt.Errorf("api-key is no longer supported; sign in with `codag auth login`")
 	default:
-		return fmt.Errorf("unknown key %q (valid: server, telemetry)", key)
+		return fmt.Errorf("unknown key %q (valid: server, telemetry, updates)", key)
 	}
 	if err := config.Save(c); err != nil {
 		return err
@@ -87,10 +96,16 @@ func runConfigGet(_ *cobra.Command, args []string) error {
 		} else {
 			fmt.Println("on")
 		}
+	case "updates", "update-check", "update_check":
+		if c.UpdateCheckOptOut {
+			fmt.Println("off")
+		} else {
+			fmt.Println("on")
+		}
 	case "api-key", "api_key":
 		return fmt.Errorf("api-key is no longer supported; sign in with `codag auth login`")
 	default:
-		return fmt.Errorf("unknown key %q (valid: server, telemetry)", key)
+		return fmt.Errorf("unknown key %q (valid: server, telemetry, updates)", key)
 	}
 	return nil
 }
@@ -101,6 +116,7 @@ func runConfigShow(_ *cobra.Command, _ []string) error {
 		"config_file": config.ConfigPath(),
 		"server":      config.ResolveServer(""),
 		"telemetry":   "on",
+		"updates":     "on",
 	}
 	if c != nil && c.AccessToken != "" {
 		out["auth"] = "OAuth (signed in)"
@@ -109,6 +125,9 @@ func runConfigShow(_ *cobra.Command, _ []string) error {
 	}
 	if c != nil && c.TelemetryOptOut {
 		out["telemetry"] = "off"
+	}
+	if c != nil && c.UpdateCheckOptOut {
+		out["updates"] = "off"
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")

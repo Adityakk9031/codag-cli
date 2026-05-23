@@ -134,7 +134,7 @@ func (r *Runner) runOne(ctx context.Context, cfg *config.Config, s Source, opts 
 			// sees "daily quota hit; re-run tomorrow or raise the cap"
 			// instead of a generic HTTP error string.
 			if errors.Is(err, api.ErrQuotaExceeded) {
-				stats.Add(s.Name(), SourceStats{Err: fmt.Errorf("daily warm quota exceeded — re-run tomorrow or raise ONBOARD_MAX_LINES_PER_DAY")})
+				stats.Add(s.Name(), SourceStats{Err: fmt.Errorf("daily warm quota exceeded — re-run tomorrow or raise ONBOARD_MAX_MB_PER_DAY")})
 				return err
 			}
 			stats.Add(s.Name(), SourceStats{Err: fmt.Errorf("warm batch %d: %w", batchN, err)})

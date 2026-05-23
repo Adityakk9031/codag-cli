@@ -11,9 +11,7 @@ import (
 
 const maxLineLen = 256 * 1024
 
-// readNonEmptyLines mirrors cli/cmd/io.go:readLines — kept separate so
-// the mcp package doesn't depend on the cmd package.
-func readNonEmptyLines(r io.Reader) ([]string, error) {
+func readNonEmptyLines(r io.Reader, maxLines int) ([]string, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, maxLineLen), maxLineLen)
 	var out []string
@@ -23,21 +21,11 @@ func readNonEmptyLines(r io.Reader) ([]string, error) {
 			continue
 		}
 		out = append(out, line)
-	}
-	return out, scanner.Err()
-}
-
-// splitLines is the in-memory equivalent for tools that already have a
-// blob of log text (API responses, agent-pasted content).
-func splitLines(s string) []string {
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if line != "" {
-			out = append(out, line)
+		if maxLines > 0 && len(out) >= maxLines {
+			break
 		}
 	}
-	return out
+	return out, scanner.Err()
 }
 
 // linesToRecords mirrors cli/cmd/io.go:linesToRecords — converts plain

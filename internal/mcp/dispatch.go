@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -82,18 +81,6 @@ func wrapAPIError(err error) error {
 	return err
 }
 
-// runChildAndCompact runs `cmd args...`, streams bounded stdout+stderr,
-// and ships the output to the codag server's /v1/compact endpoint.
-// Returns the compact text the agent will see.
-//
-// This is the same logic as `codag wrap` but as a library call. We
-// deliberately don't shell out to `codag wrap` itself — that'd add
-// overhead and make error reporting fuzzy.
-//
-// `ctx` is used to kill the child process when the MCP client cancels
-// the tool call (e.g. user pressed Esc in Claude Code). Without this,
-// the agent UI would show "Calling codag..." indefinitely while a slow
-// `vercel logs` or `aws logs tail` chugged on in the background.
 func runChildAndCompact(ctx context.Context, cmd string, args []string, level, service, incidentType string) (string, error) {
 	if cmd == "" {
 		return "", fmt.Errorf("empty command")
@@ -135,29 +122,14 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 	return resp.Text, nil
 }
 
-// compactPath reads a local file and runs it through codag without
-// shoving the bytes through MCP tool arguments — the agent passes a tiny
-// path string instead of a multi-KB log blob. Same processing path as
-// compactRawText after the read.
-func compactPath(path, level, service string) (string, error) {
-	if path == "" {
-		return "", fmt.Errorf("path is required")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read %s: %w", path, err)
-	}
-	return compactRawText(string(data), level, service, "")
-}
-
-// compactRawText takes a stdin-style string blob and returns the compact
-// capsule. Used by the generic codag.compact tool and by API-fetcher tools
-// that already have raw log text in hand.
 func compactRawText(raw string, level, service, incidentType string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("empty input")
 	}
-	lines := splitLines(raw)
+	lines, err := readNonEmptyLines(strings.NewReader(raw), mcpMaxLines)
+	if err != nil {
+		return "", fmt.Errorf("read input: %w", err)
+	}
 	if len(lines) == 0 {
 		return "", fmt.Errorf("no non-empty lines in input")
 	}
@@ -174,8 +146,6 @@ func compactRawText(raw string, level, service, incidentType string) (string, er
 	return resp.Text, nil
 }
 
-// strArg pulls a string argument from the agent-supplied args map, with an
-// empty fallback. Tolerant of missing keys and wrong types.
 func strArg(args map[string]any, key string) string {
 	v, ok := args[key]
 	if !ok || v == nil {
@@ -187,8 +157,6 @@ func strArg(args map[string]any, key string) string {
 	return fmt.Sprintf("%v", v)
 }
 
-// strSliceArg pulls a list-of-strings argument, accepting both
-// []interface{} (the JSON-RPC default) and []string.
 func strSliceArg(args map[string]any, key string) []string {
 	v, ok := args[key]
 	if !ok || v == nil {

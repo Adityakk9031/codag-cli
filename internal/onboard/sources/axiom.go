@@ -49,7 +49,7 @@ func (axiomSource) Fetch(ctx context.Context, cfg *config.Config, opts onboard.F
 	}
 	limit := boundedLimit(opts.MaxLines, 10_000, 10_000)
 	apl := fmt.Sprintf("['%s'] | where _time > ago(%dh) | project message | limit %d",
-		dataset, hours, limit)
+		escapeSingleQuoted(dataset), hours, limit)
 	body := map[string]any{"apl": apl}
 
 	var resp struct {

@@ -1,10 +1,13 @@
 BIN := bin/codag
 GO  := go
 
-.PHONY: build install run test clean
+.PHONY: build build-all install run test clean
 
 build:
 	$(GO) build -o $(BIN) -ldflags "-s -w" .
+
+build-all:
+	./scripts/build-all.sh
 
 install: build
 	cp $(BIN) /usr/local/bin/codag
@@ -17,4 +20,4 @@ test:
 	$(GO) test ./...
 
 clean:
-	rm -rf bin
+	rm -rf bin dist

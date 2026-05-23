@@ -27,23 +27,25 @@ const (
 
 	envServer  = "CODAG_SERVER"
 	envConsole = "CODAG_CONSOLE"
+	envUpdate  = "CODAG_UPDATE_CHECK"
 )
 
 // Config is what we persist on disk.
 //
 // Auth at request time:
 //  1. AccessToken (issued via OAuth device-code flow in `codag auth login`)
-//  2. anonymous (only valid for /health, /oauth/*)
+//  2. AnonymousToken (server-minted `cda_...`, valid for free compact)
 //
 // When AccessToken is present and ExpiresAt is in the past, the api.Client
 // transparently calls /oauth/token with RefreshToken before retrying.
 type Config struct {
-	Server       string                  `json:"server,omitempty"`
-	Console      string                  `json:"console,omitempty"`
-	AccessToken  string                  `json:"access_token,omitempty"`
-	RefreshToken string                  `json:"refresh_token,omitempty"`
-	ExpiresAt    int64                   `json:"expires_at,omitempty"` // unix seconds; 0 = unknown
-	Providers    map[string]ProviderAuth `json:"providers,omitempty"`
+	Server         string                  `json:"server,omitempty"`
+	Console        string                  `json:"console,omitempty"`
+	AccessToken    string                  `json:"access_token,omitempty"`
+	RefreshToken   string                  `json:"refresh_token,omitempty"`
+	ExpiresAt      int64                   `json:"expires_at,omitempty"` // unix seconds; 0 = unknown
+	AnonymousToken string                  `json:"anonymous_token,omitempty"`
+	Providers      map[string]ProviderAuth `json:"providers,omitempty"`
 
 	// CLIDistinctID is the anonymous PostHog distinct_id generated on first
 	// invocation and persisted so events from this install share one
@@ -52,6 +54,14 @@ type Config struct {
 	// TelemetryOptOut disables PostHog event capture entirely when true.
 	// Toggle with `codag config set telemetry on|off` or env CODAG_TELEMETRY=0.
 	TelemetryOptOut bool `json:"telemetry_opt_out,omitempty"`
+	// UpdateCheckOptOut disables the best-effort automatic GitHub release
+	// check. Manual `codag update` checks still run when explicitly invoked.
+	UpdateCheckOptOut bool `json:"update_check_opt_out,omitempty"`
+	// LastUpdateCheckAt stores the unix timestamp for throttling automatic
+	// release checks.
+	LastUpdateCheckAt int64 `json:"last_update_check_at,omitempty"`
+	// LastUpdateLatest records the latest release observed by the updater.
+	LastUpdateLatest string `json:"last_update_latest,omitempty"`
 }
 
 // ProviderAuth is per-cloud-provider credentials used by MCP tools that
@@ -91,7 +101,7 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(p)
+	data, err := os.ReadFile(p) // #nosec G304 -- p is the CLI's XDG config path.
 	if err != nil {
 		if os.IsNotExist(err) {
 			return &Config{}, nil
@@ -115,7 +125,7 @@ func Save(c *Config) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(c, "", "  ")
+	data, err := json.MarshalIndent(c, "", "  ") // #nosec G117 -- config is written 0600 and stores OAuth tokens by design.
 	if err != nil {
 		return err
 	}
@@ -159,6 +169,25 @@ func ResolveAccessToken() string {
 		return c.AccessToken
 	}
 	return ""
+}
+
+// TelemetryDisabled reports whether telemetry and anonymous raw-log retention
+// should be disabled for hosted requests.
+func TelemetryDisabled() bool {
+	if v := os.Getenv("CODAG_TELEMETRY"); v == "0" || v == "off" || v == "false" || v == "no" {
+		return true
+	}
+	c, _ := Load()
+	return c != nil && c.TelemetryOptOut
+}
+
+// UpdateChecksDisabled reports whether automatic update notices are disabled.
+func UpdateChecksDisabled() bool {
+	if v := os.Getenv(envUpdate); v == "0" || v == "off" || v == "false" || v == "no" {
+		return true
+	}
+	c, _ := Load()
+	return c != nil && c.UpdateCheckOptOut
 }
 
 // ConfigPath returns the persisted config file path (for `config show`).

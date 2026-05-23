@@ -30,6 +30,9 @@ func (betterStackSource) Detect(cfg *config.Config) (bool, string) {
 	if strings.TrimSpace(getenv("CODAG_BETTERSTACK_SOURCE")) == "" {
 		return false, "set CODAG_BETTERSTACK_SOURCE to the source name (table) to query"
 	}
+	if !isSafeIdentifier(strings.TrimSpace(getenv("CODAG_BETTERSTACK_SOURCE"))) {
+		return false, "CODAG_BETTERSTACK_SOURCE must contain only letters, numbers, '.', '-', or '_'"
+	}
 	return true, ""
 }
 
@@ -38,6 +41,9 @@ const betterStackTelemetry = "https://eu-nbg-2-connect.betterstackdata.com/"
 func (betterStackSource) Fetch(ctx context.Context, cfg *config.Config, opts onboard.FetchOpts) (<-chan string, error) {
 	pa := cfg.Providers["betterstack"]
 	source := strings.TrimSpace(getenv("CODAG_BETTERSTACK_SOURCE"))
+	if !isSafeIdentifier(source) {
+		return nil, fmt.Errorf("unsafe Better Stack source/table name %q", source)
+	}
 	host := strings.TrimSpace(getenv("CODAG_BETTERSTACK_HOST"))
 	if host == "" {
 		host = betterStackTelemetry

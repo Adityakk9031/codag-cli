@@ -49,7 +49,7 @@ Flags:
 			"skip_warm":      skipWarm,
 		}
 		if err != nil {
-			props["error"] = err.Error()
+			addTelemetryError(props, err)
 			analytics.Capture("cli_setup_failed", props)
 		} else {
 			analytics.Capture("cli_setup_completed", props)

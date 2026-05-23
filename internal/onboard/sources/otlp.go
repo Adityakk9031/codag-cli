@@ -17,6 +17,8 @@ import (
 	"github.com/codag-megalith/codag-cli/internal/onboard"
 )
 
+const otlpMaxRequestBody = 8 << 20
+
 // otlpSource is a time-bounded OTLP/HTTP+JSON receiver. It listens on
 // :4318/v1/logs (the OTLP HTTP default) for the configured duration,
 // accepts JSON-shaped OTLP log payloads, extracts each log record's
@@ -52,11 +54,7 @@ func (otlpSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fetc
 	if err != nil || dur <= 0 {
 		return nil, fmt.Errorf("invalid CODAG_ONBOARD_OTLP_DURATION (need a Go duration like 10m)")
 	}
-	port := strings.TrimSpace(getenv("CODAG_ONBOARD_OTLP_PORT"))
-	if port == "" {
-		port = "4318"
-	}
-	addr := ":" + port
+	addr := otlpListenAddr()
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -81,9 +79,9 @@ func (otlpSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fetc
 			http.Error(w, "max lines reached", http.StatusTooManyRequests)
 			return
 		}
-		body, err := io.ReadAll(r.Body)
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, otlpMaxRequestBody))
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			http.Error(w, "request body too large or unreadable", http.StatusRequestEntityTooLarge)
 			return
 		}
 		_ = r.Body.Close()
@@ -100,7 +98,7 @@ func (otlpSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fetc
 	}
 	timeoutCtx, cancel := context.WithDeadline(ctx, deadline)
 
-	fmt.Fprintf(os.Stderr, "OTLP receiver up at http://localhost%s/v1/logs for %s.\n", addr, dur)
+	fmt.Fprintf(os.Stderr, "OTLP receiver up at http://%s/v1/logs for %s.\n", addr, dur)
 	fmt.Fprintf(os.Stderr, "Point your otel-collector OTLP/HTTP exporter at it; ingest closes automatically.\n")
 
 	go func() {
@@ -109,7 +107,7 @@ func (otlpSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fetc
 	go func() {
 		<-timeoutCtx.Done()
 		cancel()
-		shutdownCtx, scancel := context.WithTimeout(context.Background(), 2*time.Second)
+		shutdownCtx, scancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer scancel()
 		_ = srv.Shutdown(shutdownCtx)
 		// Wait until every still-in-flight handler has returned BEFORE
@@ -119,6 +117,17 @@ func (otlpSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fetc
 		close(out)
 	}()
 	return out, nil
+}
+
+func otlpListenAddr() string {
+	if addr := strings.TrimSpace(getenv("CODAG_ONBOARD_OTLP_ADDR")); addr != "" {
+		return addr
+	}
+	port := strings.TrimSpace(getenv("CODAG_ONBOARD_OTLP_PORT"))
+	if port == "" {
+		port = "4318"
+	}
+	return net.JoinHostPort("127.0.0.1", port)
 }
 
 // otlpExtractLines walks an OTLP/JSON ExportLogsServiceRequest and

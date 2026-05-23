@@ -8,12 +8,7 @@ import (
 	"github.com/codag-megalith/codag-cli/internal/config"
 )
 
-// RegisterAll wires every shipped tool into the server. Order doesn't
-// matter for protocol correctness, but agents render the tools/list reply
-// in the order returned, so we group named providers first and put the
-// generic catch-alls at the bottom.
 func RegisterAll(s *Server) {
-	// ---- CLI-based providers (passthrough args) ----
 	registerCLITool(s, cliTool{
 		name:     "tail_vercel",
 		summary:  "Tail Vercel deployment logs as a compacted incident capsule.",
@@ -69,7 +64,6 @@ func RegisterAll(s *Server) {
 		},
 	})
 
-	// ---- Generic catch-alls ----
 	s.Register(Tool{
 		Name: "wrap",
 		Description: `Run any allowlisted log-fetching or log-reading command and return a compacted incident capsule.
@@ -168,10 +162,6 @@ Args:
 	})
 }
 
-// longRunningAnnotations returns the MCP tool annotations that signal to
-// MCP-aware clients (Claude Code, Cursor, Codex) that this tool is
-// expected to be slow but synchronous. These hints prevent some clients
-// from treating a 60s wait as a hang.
 func longRunningAnnotations(name string) map[string]interface{} {
 	return map[string]interface{}{
 		"title":           "codag." + name + " (synchronous, may take up to 90s)",
@@ -216,8 +206,6 @@ func registerCLITool(s *Server, t cliTool) {
 	})
 }
 
-// schemaWithArgs builds a minimal JSON-Schema-shaped input schema for an
-// MCP tool. agents use it for arg-name autocomplete + light validation.
 func schemaWithArgs(props map[string]string, required []string) map[string]interface{} {
 	properties := map[string]interface{}{}
 	for k, desc := range props {
@@ -244,14 +232,8 @@ func schemaWithArgs(props map[string]string, required []string) map[string]inter
 	return out
 }
 
-// allowlistedBins is the closed set the generic `wrap` tool will run. Each
-// is a known log-fetching provider CLI. Anything outside this list is
-// rejected — protects against the agent shelling out arbitrary commands.
 var allowlistedBins = []string{
-	// File readers — the agent already knows these and uses them by default
-	// when a user points at a log file path.
 	"cat", "tail", "head", "zcat",
-	// Provider log-fetching CLIs.
 	"aws", "gcloud", "kubectl", "vercel", "railway", "flyctl", "heroku",
 	"render", "netlify", "wrangler", "docker", "journalctl", "stern", "gh",
 	"logcli",
@@ -300,6 +282,9 @@ func validateLogCommand(bin string, args []string) error {
 
 func validateLocalFileReaderArgs(bin string, args []string) error {
 	for _, arg := range args {
+		if idx := strings.Index(arg, "="); idx >= 0 && isSensitivePath(arg[idx+1:]) {
+			return fmt.Errorf("%s MCP wrapper refused sensitive-looking path %q", bin, arg[idx+1:])
+		}
 		if arg == "" || strings.HasPrefix(arg, "-") || isLikelyFlagValue(arg) {
 			continue
 		}

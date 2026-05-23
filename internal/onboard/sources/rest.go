@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const maxRESTResponseBody = 64 << 20
+
 // httpClient is shared across REST adapters. 60s is generous for a
 // paged Datadog/Sentry call but bounds a stuck connection.
 var httpClient = &http.Client{Timeout: 60 * time.Second}
@@ -63,17 +65,16 @@ func newFormRequest(ctx context.Context, endpoint string, headers map[string]str
 	return req, nil
 }
 
-// readAll is io.ReadAll exposed by name so the splunk adapter can use it
-// without importing io directly.
-func readAll(r io.Reader) ([]byte, error) { return io.ReadAll(r) }
-
 func doDecode(req *http.Request, out any) error {
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readLimited(resp.Body, maxRESTResponseBody)
+	if err != nil {
+		return fmt.Errorf("%s %s: read response: %w", req.Method, req.URL.Path, err)
+	}
 	if resp.StatusCode/100 != 2 {
 		short := body
 		if len(short) > 400 {
@@ -85,4 +86,15 @@ func doDecode(req *http.Request, out any) error {
 		return json.Unmarshal(body, out)
 	}
 	return nil
+}
+
+func readLimited(r io.Reader, limit int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return body[:limit], fmt.Errorf("body exceeds %d bytes", limit)
+	}
+	return body, nil
 }

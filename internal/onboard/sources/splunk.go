@@ -105,7 +105,10 @@ func splunkPostForm(ctx context.Context, endpoint string, headers map[string]str
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := readAll(resp.Body)
+	body, err := readLimited(resp.Body, maxRESTResponseBody)
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
 	if resp.StatusCode/100 != 2 {
 		short := body
 		if len(short) > 400 {

@@ -1,15 +1,3 @@
-// Package api is a thin HTTP client for the templater server.
-// It speaks the same JSON shapes as server/models.py.
-//
-// Auth model (OAuth-only):
-//   - Every authenticated request sends `Authorization: Bearer <token>`.
-//     Tokens come from auth.EnsureFreshToken, which reads the OAuth
-//     access token from ~/.config/codag/config.json and refreshes it
-//     proactively when it's within 30s of expiry.
-//   - On a 401 response (server-side revocation, clock skew), the
-//     client makes ONE retry after auth.ForceRefresh. If that also
-//     returns 401, surface it to the caller — the user needs to
-//     run `codag auth login`.
 package api
 
 import (
@@ -23,7 +11,10 @@ import (
 	"time"
 
 	"github.com/codag-megalith/codag-cli/internal/auth"
+	"github.com/codag-megalith/codag-cli/internal/config"
 )
+
+const maxResponseBody = 16 << 20
 
 // ErrUnauthenticated is returned when the server rejects auth and
 // refresh either failed or wasn't possible. Callers (notably the MCP
@@ -92,17 +83,18 @@ func New(baseURL string) *Client {
 	return &Client{
 		BaseURL: strings.TrimRight(baseURL, "/"),
 		HTTP: &http.Client{
-			Timeout: 5 * time.Minute, // long enough for a cold-start LLM call on a big batch
+			Timeout: 5 * time.Minute,
 		},
 	}
 }
 
-// Stats mirrors server/models.py:ParseStats
 type Stats struct {
-	LLMCalls  int `json:"llm_calls"`
-	CacheHits int `json:"cache_hits"`
-	Unmatched int `json:"unmatched"`
-	ElapsedMS int `json:"elapsed_ms"`
+	LLMCalls                 int `json:"llm_calls"`
+	CacheHits                int `json:"cache_hits"`
+	Unmatched                int `json:"unmatched"`
+	ElapsedMS                int `json:"elapsed_ms"`
+	IncidentFamilyHits       int `json:"incident_family_hits"`
+	IncidentInducedTemplates int `json:"incident_induced_templates"`
 }
 
 type Template struct {
@@ -123,7 +115,6 @@ type ParseResponse struct {
 	Stats     Stats        `json:"stats"`
 }
 
-// LineRecord matches server/models.py:LineRecord
 type LineRecord struct {
 	LineID    int    `json:"line_id"`
 	Message   string `json:"message"`
@@ -145,6 +136,11 @@ type CapsuleResponse struct {
 type CompactResponse struct {
 	Text  string `json:"text"`
 	Stats Stats  `json:"stats"`
+}
+
+type AnonymousTokenResponse struct {
+	Token     string `json:"token"`
+	TokenType string `json:"token_type"`
 }
 
 // Parse calls POST /v1/parse.
@@ -170,6 +166,39 @@ func (c *Client) Capsule(req CapsuleRequest) (*CapsuleResponse, error) {
 func (c *Client) Compact(req CapsuleRequest) (*CompactResponse, error) {
 	var out CompactResponse
 	if err := c.do("POST", "/v1/compact", req, &out); err != nil {
+		if errors.Is(err, ErrUnauthenticated) {
+			return c.FreeCompact(req)
+		}
+		return nil, err
+	}
+	return &out, nil
+}
+
+// FreeCompact calls POST /v1/free/compact with a persisted anonymous token.
+func (c *Client) FreeCompact(req CapsuleRequest) (*CompactResponse, error) {
+	token, err := c.ensureAnonymousToken()
+	if err != nil {
+		return nil, err
+	}
+	var out CompactResponse
+	err = c.doStaticBearer("POST", "/v1/free/compact", req, &out, token)
+	if httpErr := (&HTTPError{}); errors.As(err, &httpErr) && httpErr.Status == http.StatusUnauthorized {
+		_ = clearAnonymousToken()
+		token, err = c.ensureAnonymousToken()
+		if err != nil {
+			return nil, err
+		}
+		err = c.doStaticBearer("POST", "/v1/free/compact", req, &out, token)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) AnonymousToken() (*AnonymousTokenResponse, error) {
+	var out AnonymousTokenResponse
+	if err := c.do("POST", "/v1/anonymous/token", nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -184,13 +213,11 @@ func (c *Client) Health() (map[string]interface{}, error) {
 	return out, nil
 }
 
-// WarmRequest matches server/models.py:WarmRequest.
 type WarmRequest struct {
 	Lines  []string `json:"lines"`
 	Source string   `json:"source"`
 }
 
-// WarmResponse matches server/models.py:WarmResponse.
 type WarmResponse struct {
 	Source         string `json:"source"`
 	TemplatesAdded int    `json:"templates_added"`
@@ -199,7 +226,7 @@ type WarmResponse struct {
 	LLMCalls       int    `json:"llm_calls"`
 	CacheHits      int    `json:"cache_hits"`
 	ElapsedMS      int    `json:"elapsed_ms"`
-	QuotaRemaining int    `json:"quota_remaining"`
+	QuotaRemaining int    `json:"quota_remaining"` // bytes of daily warm quota left today
 }
 
 // WarmCache calls POST /v1/onboard/warm. Used by `codag onboard` to bulk
@@ -220,7 +247,7 @@ func (c *Client) do(method, path string, body any, out any) error {
 	// Resolve the OAuth bearer token. /health and /oauth/* are anonymous;
 	// every other endpoint requires a token. Surface the underlying refresh
 	// error so users can tell "no token cached" apart from "refresh failed".
-	anonOK := path == "/health" || strings.HasPrefix(path, "/oauth/")
+	anonOK := path == "/health" || path == "/v1/anonymous/token" || strings.HasPrefix(path, "/oauth/")
 	bearer, tokErr := auth.EnsureFreshToken()
 	if bearer == "" && !anonOK {
 		if tokErr != nil && !errors.Is(tokErr, auth.ErrNoRefresh) {
@@ -254,12 +281,18 @@ func (c *Client) do(method, path string, body any, out any) error {
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
+		if config.TelemetryDisabled() {
+			req.Header.Set("X-Codag-Retention", "off")
+		}
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
 			return nil, nil, fmt.Errorf("http: %w", err)
 		}
 		defer resp.Body.Close()
-		respBody, _ := io.ReadAll(resp.Body)
+		respBody, err := readBody(resp.Body, maxResponseBody)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read response: %w", err)
+		}
 		return resp, respBody, nil
 	}
 
@@ -307,6 +340,104 @@ func (c *Client) do(method, path string, body any, out any) error {
 	return nil
 }
 
+func (c *Client) ensureAnonymousToken() (string, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return "", err
+	}
+	if cfg != nil && cfg.AnonymousToken != "" {
+		return cfg.AnonymousToken, nil
+	}
+	resp, err := c.AnonymousToken()
+	if err != nil {
+		return "", err
+	}
+	if resp.Token == "" {
+		return "", fmt.Errorf("anonymous token endpoint returned an empty token")
+	}
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+	cfg.AnonymousToken = resp.Token
+	if err := config.Save(cfg); err != nil {
+		return "", err
+	}
+	return resp.Token, nil
+}
+
+func clearAnonymousToken() error {
+	cfg, err := config.Load()
+	if err != nil || cfg == nil {
+		return err
+	}
+	cfg.AnonymousToken = ""
+	return config.Save(cfg)
+}
+
+func (c *Client) doStaticBearer(method, path string, body any, out any, bearer string) error {
+	if c.BaseURL == "" {
+		return fmt.Errorf("server URL not configured (use --server, CODAG_SERVER, or `codag config set server <url>`)")
+	}
+	var raw []byte
+	if body != nil {
+		var err error
+		raw, err = json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("marshal body: %w", err)
+		}
+	}
+	var reader io.Reader
+	if raw != nil {
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, c.BaseURL+path, reader)
+	if err != nil {
+		return fmt.Errorf("new request: %w", err)
+	}
+	if raw != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if config.TelemetryDisabled() {
+		req.Header.Set("X-Codag-Retention", "off")
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("http: %w", err)
+	}
+	defer resp.Body.Close()
+	respBody, err := readBody(resp.Body, maxResponseBody)
+	if err != nil {
+		return fmt.Errorf("read response: %w", err)
+	}
+	return decodeHTTPResponse(resp, respBody, out)
+}
+
+func decodeHTTPResponse(resp *http.Response, respBody []byte, out any) error {
+	if resp.StatusCode/100 != 2 {
+		body := strings.TrimSpace(string(respBody))
+		if resp.StatusCode == http.StatusPaymentRequired {
+			return &BillingError{
+				Detail:      responseDetail(body),
+				UpgradePath: resp.Header.Get("X-Codag-Upgrade"),
+				Body:        body,
+			}
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return fmt.Errorf("%w: %s", ErrQuotaExceeded, body)
+		}
+		return &HTTPError{Status: resp.StatusCode, Body: body}
+	}
+	if out != nil {
+		if err := json.Unmarshal(respBody, out); err != nil {
+			return fmt.Errorf("decode response: %w", err)
+		}
+	}
+	return nil
+}
+
 func responseDetail(body string) string {
 	var payload map[string]interface{}
 	if err := json.Unmarshal([]byte(body), &payload); err == nil {
@@ -315,4 +446,15 @@ func responseDetail(body string) string {
 		}
 	}
 	return body
+}
+
+func readBody(r io.Reader, limit int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return body[:limit], fmt.Errorf("body exceeds %d bytes", limit)
+	}
+	return body, nil
 }

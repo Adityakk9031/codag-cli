@@ -112,7 +112,7 @@ func detectAgents() []Agent {
 
 // registerViaCLI runs an agent's own `mcp add` command.
 func registerViaCLI(bin string, args []string) error {
-	c := exec.Command(bin, args...)
+	c := exec.Command(bin, args...) // #nosec G204 -- bin is selected from detected supported agent CLIs.
 	out, err := c.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s %v failed: %v: %s", bin, args, err, string(out))
@@ -134,7 +134,7 @@ func registerViaCLI(bin string, args []string) error {
 //	  }
 //	}
 func mergeMCPJSON(path, name, codagBin string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 
@@ -143,35 +143,44 @@ func mergeMCPJSON(path, name, codagBin string) error {
 		Args    []string          `json:"args,omitempty"`
 		Env     map[string]string `json:"env,omitempty"`
 	}
-	type mcpFile struct {
-		MCPServers map[string]serverEntry `json:"mcpServers,omitempty"`
-		// Some clients use a top-level "servers" key instead. We support
-		// both on read; on write we always emit "mcpServers" (the more
-		// common form in 2025-2026).
-		Servers map[string]serverEntry `json:"servers,omitempty"`
-	}
-
-	var doc mcpFile
-	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
+	doc := map[string]json.RawMessage{}
+	if data, err := os.ReadFile(path); err == nil && len(data) > 0 { // #nosec G304 -- setup only reads known MCP config paths.
 		if err := json.Unmarshal(data, &doc); err != nil {
 			return fmt.Errorf("parse existing %s: %w", path, err)
 		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read %s: %w", path, err)
 	}
-	if doc.MCPServers == nil {
-		doc.MCPServers = map[string]serverEntry{}
-	}
-	// If the existing file used "servers" instead, migrate to mcpServers.
-	for k, v := range doc.Servers {
-		if _, exists := doc.MCPServers[k]; !exists {
-			doc.MCPServers[k] = v
+
+	servers := map[string]serverEntry{}
+	if raw := doc["mcpServers"]; len(raw) > 0 && strings.TrimSpace(string(raw)) != "null" {
+		if err := json.Unmarshal(raw, &servers); err != nil {
+			return fmt.Errorf("parse existing %s.mcpServers: %w", path, err)
 		}
 	}
-	doc.Servers = nil
+	if raw := doc["servers"]; len(raw) > 0 && strings.TrimSpace(string(raw)) != "null" {
+		legacy := map[string]serverEntry{}
+		if err := json.Unmarshal(raw, &legacy); err != nil {
+			return fmt.Errorf("parse existing %s.servers: %w", path, err)
+		}
+		for k, v := range legacy {
+			if _, exists := servers[k]; !exists {
+				servers[k] = v
+			}
+		}
+	}
 
-	doc.MCPServers[name] = serverEntry{
+	servers[name] = serverEntry{
 		Command: codagBin,
 		Args:    []string{"mcp", "serve"},
 	}
+
+	rawServers, err := json.Marshal(servers)
+	if err != nil {
+		return err
+	}
+	doc["mcpServers"] = rawServers
+	delete(doc, "servers")
 
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -187,7 +196,7 @@ func mergeMCPJSON(path, name, codagBin string) error {
 // top-level key ("mcpServers" or legacy "servers"). It preserves other
 // top-level JSON fields and is idempotent.
 func removeMCPJSON(path, name string) (bool, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- disable only reads known MCP config paths.
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false, nil

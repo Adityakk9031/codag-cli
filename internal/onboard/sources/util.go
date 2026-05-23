@@ -28,7 +28,7 @@ func logFetchErr(source string, err error) {
 }
 
 func commandOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- source adapters call fixed provider CLIs without invoking a shell.
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -80,21 +80,46 @@ func splitLineLimit(maxLines, buckets, minimum int) int {
 	return per
 }
 
-// hasBinary reports whether the named binary is on PATH. Used by every
-// source's Detect() to short-circuit when the underlying CLI isn't
-// installed.
 func hasBinary(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
 }
 
-// formatSince renders a duration as a CLI-friendly string (e.g. "168h0m0s"
-// → "168h"). Different vendors have different shapes; this is the most
-// widely-supported form (vercel, aws, kubectl, docker all accept it).
 func formatSince(d time.Duration) string {
 	hours := int(d.Hours())
 	if hours <= 0 {
 		hours = 1
 	}
 	return fmt.Sprintf("%dh", hours)
+}
+
+func isSafeIdentifier(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			r == '_' || r == '-' || r == '.' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isDecimalID(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func escapeSingleQuoted(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	return strings.ReplaceAll(s, `'`, `\'`)
 }

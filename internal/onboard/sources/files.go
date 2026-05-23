@@ -54,7 +54,7 @@ func (filesSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fet
 		defer close(out)
 		emitted := 0
 		for _, p := range paths {
-			f, err := os.Open(p)
+			f, err := os.Open(p) // #nosec G304 -- files source only reads paths explicitly provided by the user.
 			if err != nil {
 				logFetchErr("files", err)
 				continue
