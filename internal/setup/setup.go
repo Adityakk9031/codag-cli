@@ -33,6 +33,8 @@ func Run(opts Options) error {
 	fmt.Println("and optionally configures provider API keys.")
 	fmt.Println()
 
+	ensureExecutableOnPath(opts)
+
 	if !opts.SkipAuth {
 		if err := stepAuth(opts); err != nil {
 			return fmt.Errorf("auth step: %w", err)

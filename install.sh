@@ -144,6 +144,94 @@ install_bash_completion() {
     fi
 }
 
+escape_double_quoted() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g; s/`/\\`/g'
+}
+
+shell_startup_target() {
+    if [ -z "${HOME:-}" ]; then
+        return 1
+    fi
+
+    shell_name="$(basename "${SHELL:-sh}")"
+    case "$shell_name" in
+        zsh)
+            printf '%s|sh\n' "$HOME/.zshrc"
+            ;;
+        bash)
+            if [ -f "$HOME/.bash_profile" ]; then
+                printf '%s|sh\n' "$HOME/.bash_profile"
+            else
+                printf '%s|sh\n' "$HOME/.bashrc"
+            fi
+            ;;
+        fish)
+            printf '%s|fish\n' "$HOME/.config/fish/config.fish"
+            ;;
+        *)
+            printf '%s|sh\n' "$HOME/.profile"
+            ;;
+    esac
+}
+
+ensure_install_dir_on_path() {
+    install_dir="$1"
+
+    target="$(shell_startup_target || true)"
+    if [ -z "$target" ]; then
+        warn "Could not determine a shell startup file. Add ${install_dir} to PATH manually."
+        return 1
+    fi
+    profile="${target%%|*}"
+    syntax="${target##*|}"
+    escaped_dir="$(escape_double_quoted "$install_dir")"
+    tmp_profile="${profile}.codag.tmp.$$"
+
+    if ! mkdir -p "$(dirname "$profile")" 2>/dev/null; then
+        warn "Could not create $(dirname "$profile"). Add ${install_dir} to PATH manually."
+        return 1
+    fi
+
+    if [ -f "$profile" ]; then
+        awk '
+            $0 == "# >>> codag PATH >>>" { skip = 1; next }
+            $0 == "# <<< codag PATH <<<" { skip = 0; next }
+            skip != 1 { print }
+        ' "$profile" > "$tmp_profile" || {
+            rm -f "$tmp_profile"
+            warn "Could not update ${profile}. Add ${install_dir} to PATH manually."
+            return 1
+        }
+    else
+        : > "$tmp_profile"
+    fi
+
+    if [ -s "$tmp_profile" ]; then
+        printf '\n' >> "$tmp_profile"
+    fi
+    printf '# >>> codag PATH >>>\n' >> "$tmp_profile"
+    if [ "$syntax" = "fish" ]; then
+        printf 'fish_add_path -g "%s"\n' "$escaped_dir" >> "$tmp_profile"
+    else
+        printf 'export PATH="%s:$PATH"\n' "$escaped_dir" >> "$tmp_profile"
+    fi
+    printf '# <<< codag PATH <<<\n' >> "$tmp_profile"
+
+    if mv "$tmp_profile" "$profile"; then
+        success "Added ${install_dir} to PATH in ${profile}"
+        if [ "$syntax" = "fish" ]; then
+            printf '  Restart your shell after setup, or run: %bfish_add_path -g "%s"%b\n' "$BOLD" "$install_dir" "$NC"
+        else
+            printf '  Restart your shell after setup, or run: %bexport PATH="%s:$PATH"%b\n' "$BOLD" "$install_dir" "$NC"
+        fi
+        return 0
+    fi
+
+    rm -f "$tmp_profile"
+    warn "Could not update ${profile}. Add ${install_dir} to PATH manually."
+    return 1
+}
+
 main() {
     if ! command -v curl >/dev/null 2>&1; then
         error "curl is required but not installed. Please install curl and try again."
@@ -217,37 +305,11 @@ main() {
         printf '  %bWARNING: PATH conflict detected%b\n\n' "$YELLOW" "$NC"
         printf '  Installed to: %s\n' "$installed_binary"
         printf '  But %s resolves to: %s\n\n' "$BINARY" "$path_binary"
-        printf '  Either remove the old binary or adjust your PATH to prioritize %s\n\n' "$INSTALL_DIR"
-    elif [ -z "$path_binary" ]; then
-        shell_name="$(basename "${SHELL:-sh}")"
-
-        case "$shell_name" in
-            zsh) shell_config="~/.zshrc" ;;
-            bash)
-                if [ -f "$HOME/.bash_profile" ]; then
-                    shell_config="~/.bash_profile"
-                else
-                    shell_config="~/.bashrc"
-                fi
-                ;;
-            fish) shell_config="~/.config/fish/config.fish" ;;
-            *) shell_config="" ;;
-        esac
-
+        ensure_install_dir_on_path "$INSTALL_DIR" || true
         printf '\n'
-        printf '  %bAlmost there!%b Add Codag to your PATH:\n\n' "$YELLOW" "$NC"
-
-        if [ "$shell_name" = "fish" ]; then
-            printf '    %bfish_add_path %s%b\n\n' "$BOLD" "$INSTALL_DIR" "$NC"
-            printf '  Add to %s to make it permanent.\n' "$shell_config"
-        elif [ -n "$shell_config" ]; then
-            printf '  Run this, then restart your terminal:\n\n'
-            printf '    %becho '\''export PATH="%s:$PATH"'\'' >> %s%b\n' "$BOLD" "$INSTALL_DIR" "$shell_config" "$NC"
-        else
-            printf '  Add this to your shell config:\n\n'
-            printf '    %bexport PATH="%s:$PATH"%b\n' "$BOLD" "$INSTALL_DIR" "$NC"
-        fi
-
+    elif [ -z "$path_binary" ]; then
+        printf '\n'
+        ensure_install_dir_on_path "$INSTALL_DIR" || true
         printf '\n'
     fi
 

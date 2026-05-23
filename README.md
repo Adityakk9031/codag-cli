@@ -16,6 +16,10 @@ macOS/Linux/WSL:
 curl -fsSL https://codag.ai/install.sh | sh
 ```
 
+The installer writes `codag` to `${HOME}/.local/bin` by default, adds that
+directory to your shell startup file when needed, and then tells you to run
+`codag setup`.
+
 Native Windows binaries are still published as release ZIP files.
 
 From source:
