@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -48,6 +49,55 @@ func TestClientMapsPaymentRequiredToBillingError(t *testing.T) {
 	}
 	if bill.UpgradePath != "/dashboard/billing" {
 		t.Fatalf("upgrade path = %q", bill.UpgradePath)
+	}
+}
+
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("dial tcp 127.0.0.1:8765: connect: connection refused")
+}
+
+func TestLocalServerConnectionErrorSuggestsHostedAPI(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	c := api.New("http://127.0.0.1:8765")
+	c.HTTP = &http.Client{Transport: failingTransport{}}
+
+	_, err := c.AnonymousToken()
+	if err == nil {
+		t.Fatal("AnonymousToken error = nil")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"cannot reach Codag server at http://127.0.0.1:8765",
+		"codag config set server https://api.codag.ai",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("error %q missing %q", msg, want)
+		}
+	}
+}
+
+func TestNonLocalServerConnectionErrorMentionsCodagServerEnv(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("CODAG_SERVER", "https://staging.example.test")
+
+	c := api.New("https://staging.example.test")
+	c.HTTP = &http.Client{Transport: failingTransport{}}
+
+	_, err := c.AnonymousToken()
+	if err == nil {
+		t.Fatal("AnonymousToken error = nil")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"cannot reach Codag server at https://staging.example.test",
+		"CODAG_SERVER is set",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("error %q missing %q", msg, want)
+		}
 	}
 }
 

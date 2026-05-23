@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -286,7 +287,7 @@ func (c *Client) do(method, path string, body any, out any) error {
 		}
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
-			return nil, nil, fmt.Errorf("http: %w", err)
+			return nil, nil, transportError(c.BaseURL, err)
 		}
 		defer resp.Body.Close()
 		respBody, err := readBody(resp.Body, maxResponseBody)
@@ -405,7 +406,7 @@ func (c *Client) doStaticBearer(method, path string, body any, out any, bearer s
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("http: %w", err)
+		return transportError(c.BaseURL, err)
 	}
 	defer resp.Body.Close()
 	respBody, err := readBody(resp.Body, maxResponseBody)
@@ -413,6 +414,25 @@ func (c *Client) doStaticBearer(method, path string, body any, out any, bearer s
 		return fmt.Errorf("read response: %w", err)
 	}
 	return decodeHTTPResponse(resp, respBody, out)
+}
+
+func transportError(baseURL string, err error) error {
+	baseURL = strings.TrimRight(baseURL, "/")
+	msg := fmt.Sprintf("cannot reach Codag server at %s: %v", baseURL, err)
+	if isLocalServer(baseURL) {
+		return fmt.Errorf("%s\nThis CLI is pointed at a local development server. Run `codag config set server %s` to use hosted Codag, or start your local server.", msg, config.DefaultServer)
+	}
+	if os.Getenv("CODAG_SERVER") != "" {
+		return fmt.Errorf("%s\nCODAG_SERVER is set; unset it or point it at %s.", msg, config.DefaultServer)
+	}
+	return fmt.Errorf("%s", msg)
+}
+
+func isLocalServer(baseURL string) bool {
+	baseURL = strings.ToLower(strings.TrimSpace(baseURL))
+	return strings.HasPrefix(baseURL, "http://127.0.0.1") ||
+		strings.HasPrefix(baseURL, "http://localhost") ||
+		strings.HasPrefix(baseURL, "http://[::1]")
 }
 
 func decodeHTTPResponse(resp *http.Response, respBody []byte, out any) error {

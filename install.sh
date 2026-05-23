@@ -317,9 +317,11 @@ main() {
     if [ "$path_binary" != "$installed_binary" ]; then
         run_binary="$installed_binary"
     fi
-    printf '  Next step: run setup first.\n\n'
+    printf '  Try it now, no account required:\n\n'
+    printf '    %b%s wrap -- cat /path/to/app.log%b\n\n' "$BOLD" "$run_binary" "$NC"
+    printf '  Wire Codag into your agents:\n\n'
     printf '    %b%s setup%b\n\n' "$BOLD" "$run_binary" "$NC"
-    printf '  Setup signs you in and wires Codag into your agents. After setup:\n\n'
+    printf '  After setup:\n\n'
     printf '    %b%s wrap -- vercel logs --since=1h%b\n' "$BOLD" "$run_binary" "$NC"
     printf '\n'
 }

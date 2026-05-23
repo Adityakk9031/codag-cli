@@ -29,26 +29,18 @@ type Options struct {
 func Run(opts Options) error {
 	fmt.Println()
 	fmt.Println(bold("codag setup"))
-	fmt.Println("Wires your codag account, registers MCP tools with installed agents,")
-	fmt.Println("and optionally configures provider API keys.")
+	fmt.Println("Registers MCP tools with installed agents and optionally")
+	fmt.Println("configures provider API keys. No Codag account is required.")
 	fmt.Println()
 
 	ensureExecutableOnPath(opts)
-
-	if !opts.SkipAuth {
-		if err := stepAuth(opts); err != nil {
-			return fmt.Errorf("auth step: %w", err)
-		}
-	} else {
-		fmt.Println(dim("[1/4] auth: skipped (--skip-auth)"))
-	}
 
 	if !opts.SkipAgents {
 		if err := stepAgents(opts); err != nil {
 			return fmt.Errorf("agent registration step: %w", err)
 		}
 	} else {
-		fmt.Println(dim("[2/4] agents: skipped (--skip-agents)"))
+		fmt.Println(dim("[1/3] agents: skipped (--skip-agents)"))
 	}
 
 	if !opts.SkipProviders {
@@ -56,7 +48,7 @@ func Run(opts Options) error {
 			return fmt.Errorf("provider auth step: %w", err)
 		}
 	} else {
-		fmt.Println(dim("[3/4] providers: skipped (--skip-providers)"))
+		fmt.Println(dim("[2/3] providers: skipped (--skip-providers)"))
 	}
 
 	if !opts.SkipWarm {
@@ -67,7 +59,7 @@ func Run(opts Options) error {
 			fmt.Printf("  %s warm step: %v\n", red("✗"), err)
 		}
 	} else {
-		fmt.Println(dim("[4/4] warm: skipped (--skip-warm)"))
+		fmt.Println(dim("[3/3] warm: skipped (--skip-warm)"))
 	}
 
 	fmt.Println()
@@ -82,59 +74,17 @@ func Run(opts Options) error {
 	fmt.Println(`  "show me errors in the prod-api kubernetes deployment"`)
 	fmt.Println(`  "what's wrong with GitHub Actions run 12345678"`)
 	fmt.Println()
+	fmt.Println("Sign in later for capsule/parse mode or cache pre-warm:")
+	fmt.Println("  codag auth login")
+	fmt.Println()
 	fmt.Println("If your agent was already running, restart it to pick up the new tools.")
 	return nil
-}
-
-// stepAuth: sign in to codag via the OAuth device-code flow. The user's
-// browser opens to console.codag.ai with a pre-filled user code; the CLI
-// polls the token endpoint until the browser handshake completes.
-//
-// Successful token issuance is the truthful health signal — no separate
-// pingHealth call needed.
-func stepAuth(opts Options) error {
-	fmt.Println(bold("[1/4] sign in to codag"))
-	existing, _ := config.Load()
-	server := config.ResolveServer("")
-	fmt.Printf("  Server: %s\n", server)
-
-	// Fast path: already signed in with a non-expired access token.
-	now := time.Now().Unix()
-	if existing != nil && existing.AccessToken != "" && (existing.ExpiresAt == 0 || existing.ExpiresAt > now) {
-		fmt.Printf("  Found existing session (token %s)\n", maskKey(existing.AccessToken))
-		if !confirm("  Sign in again as a different user?", false) {
-			return nil
-		}
-	}
-
-	if opts.PrintOnly {
-		fmt.Println("  [dry-run] would run OAuth device-flow against " + server)
-		return nil
-	}
-
-	// Real device flow lives in cmd/auth.go so `codag auth login` and
-	// `codag setup` share exactly one implementation.
-	return runDeviceLoginViaCmd()
-}
-
-// runDeviceLoginViaCmd is bound at init time by cmd/setup.go to the real
-// implementation in cmd/auth.go (RunDeviceLogin). We can't import `cmd`
-// from `internal/setup` directly without a cycle, so cmd/setup.go does
-// the wiring on package init.
-var runDeviceLoginViaCmd = func() error {
-	return fmt.Errorf("device-login wiring not initialized (this is a build bug)")
-}
-
-// SetDeviceLoginRunner is called by cmd/setup.go init() to inject the
-// real device-flow runner. Lets internal/setup stay free of cmd imports.
-func SetDeviceLoginRunner(fn func() error) {
-	runDeviceLoginViaCmd = fn
 }
 
 // stepAgents: detect + register MCP server with each installed agent.
 func stepAgents(opts Options) error {
 	fmt.Println()
-	fmt.Println(bold("[2/4] register MCP server with installed agents"))
+	fmt.Println(bold("[1/3] register MCP server with installed agents"))
 	bin, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("locate codag binary: %w", err)
@@ -185,7 +135,7 @@ func stepAgents(opts Options) error {
 // the existing value.
 func stepProviders(opts Options) error {
 	fmt.Println()
-	fmt.Println(bold("[3/4] provider auth (optional)"))
+	fmt.Println(bold("[2/3] provider auth (optional)"))
 	fmt.Println("  Skip this unless you want Codag to fetch directly from SaaS APIs.")
 	fmt.Println(dim("  Local CLIs already use your existing vercel/kubectl/aws/gh/docker auth."))
 	if !confirm("  Configure provider API keys now?", false) {
@@ -255,16 +205,18 @@ func stepProviders(opts Options) error {
 // command keeps the wider 7d × 250k defaults.
 func stepWarm(opts Options) error {
 	fmt.Println()
-	fmt.Println(bold("[4/4] pre-warm template cache (optional)"))
+	fmt.Println(bold("[3/3] pre-warm template cache (optional)"))
+	cfg, _ := config.Load()
+	if cfg == nil || (cfg.AccessToken == "" && cfg.RefreshToken == "") {
+		fmt.Println(dim("  skipped — cache pre-warm requires an account."))
+		fmt.Println(dim("  Run `codag auth login`, then `codag onboard` when ready."))
+		return nil
+	}
 	fmt.Println("  Optional. This scans configured sources and sends recent scrubbed logs")
 	fmt.Println("  to your Codag server so future grouping starts warmer.")
 	if !confirm("  Scan and pre-warm now?", false) {
 		fmt.Println(dim("  skipped — run `codag onboard` later when ready."))
 		return nil
-	}
-	cfg, _ := config.Load()
-	if cfg == nil {
-		cfg = &config.Config{}
 	}
 	all := onboard.All()
 	available := make([]onboard.Source, 0, len(all))

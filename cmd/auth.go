@@ -16,8 +16,7 @@ var authCmd = &cobra.Command{
 	Short: "Sign in / out and inspect token state",
 	Long: `Manage your codag CLI authentication.
 
-The standard flow is run automatically by 'codag setup'. Use these
-subcommands when you want finer control:
+Use these subcommands when you want account-backed features:
 
   codag auth login    Open the browser, sign in, save the token.
   codag auth logout   Wipe local tokens.

@@ -23,7 +23,7 @@ const (
 // useful next step to the user instead of an opaque transport failure.
 func errAuthHint() error {
 	return fmt.Errorf("codag is not signed in (or your session expired). " +
-		"Run `codag auth login` (or `codag setup`) to sign in via your browser, " +
+		"Run `codag auth login` to sign in via your browser, " +
 		"then retry.")
 }
 

@@ -17,8 +17,8 @@ curl -fsSL https://codag.ai/install.sh | sh
 ```
 
 The installer writes `codag` to `${HOME}/.local/bin` by default, adds that
-directory to your shell startup file when needed, and then tells you to run
-`codag setup`.
+directory to your shell startup file when needed, and shows a no-account
+`codag wrap` command you can try immediately.
 
 Native Windows binaries are still published as release ZIP files.
 
@@ -57,12 +57,19 @@ codag completion bash > "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/co
 
 ```bash
 codag setup
-codag whoami
+codag wrap -- cat /path/to/app.log
 ```
 
-`codag setup` signs you in through the browser, registers the Codag MCP server
-with supported agents, and can optionally pre-warm your template cache from
-detected log sources.
+`codag setup` registers the Codag MCP server with supported agents and can
+optionally configure provider API keys. It does not sign you in and does not
+require a Codag account.
+
+Sign in only when you want account-backed features such as capsule/parse mode,
+cache pre-warm, billing/quota management, or account-linked usage:
+
+```bash
+codag auth login
+```
 
 Authentication uses Codag's OAuth device flow. Tokens are stored in
 `~/.config/codag/config.json` with file mode `0600`.

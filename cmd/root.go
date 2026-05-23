@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	Version   = "0.1.7"
+	Version   = "0.1.8"
 	Commit    = "none"
 	BuildDate = "unknown"
 )
@@ -38,7 +38,7 @@ Drop it between any log source (vercel, railway, aws, datadog, sentry, kubectl, 
 and your agent to reduce noisy raw output.
 
 Quick start:
-  $ codag setup                                       # one-time: sign in + register MCP
+  $ codag setup                                       # one-time: register MCP tools with agents
   $ codag disable                                     # remove codag MCP tools from agents
   $ codag wrap -- vercel logs --since=1h              # wrap a provider CLI
   $ codag wrap -- cat /var/log/app.log                # wrap a local file
