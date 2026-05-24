@@ -60,9 +60,8 @@ codag setup
 codag wrap -- cat /path/to/app.log
 ```
 
-`codag setup` registers the Codag MCP server with supported agents and can
-optionally configure provider API keys. It does not sign you in and does not
-require a Codag account.
+`codag setup` registers the Codag MCP server with supported agents. It does
+not sign you in and does not require a Codag account.
 
 Sign in only when you want account-backed features such as capsule/parse mode,
 cache pre-warm, billing/quota management, or account-linked usage:

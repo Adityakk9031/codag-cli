@@ -43,7 +43,7 @@ type FetchOpts struct {
 }
 
 // DefaultFetchOpts mirrors the plan: 7d window, 250k lines/source.
-// `codag setup` overrides MaxLines down to 50k for its auto-warm step.
+// The retained setup warm path overrides MaxLines down to 50k.
 func DefaultFetchOpts() FetchOpts {
 	return FetchOpts{
 		Since:    7 * 24 * time.Hour,

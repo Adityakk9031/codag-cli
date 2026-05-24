@@ -29,8 +29,8 @@ type Options struct {
 func Run(opts Options) error {
 	fmt.Println()
 	fmt.Println(bold("codag setup"))
-	fmt.Println("Registers MCP tools with installed agents and optionally")
-	fmt.Println("configures provider API keys. No Codag account is required.")
+	fmt.Println("Registers MCP tools with installed agents.")
+	fmt.Println("No Codag account is required.")
 	fmt.Println()
 
 	ensureExecutableOnPath(opts)
@@ -40,26 +40,7 @@ func Run(opts Options) error {
 			return fmt.Errorf("agent registration step: %w", err)
 		}
 	} else {
-		fmt.Println(dim("[1/3] agents: skipped (--skip-agents)"))
-	}
-
-	if !opts.SkipProviders {
-		if err := stepProviders(opts); err != nil {
-			return fmt.Errorf("provider auth step: %w", err)
-		}
-	} else {
-		fmt.Println(dim("[2/3] providers: skipped (--skip-providers)"))
-	}
-
-	if !opts.SkipWarm {
-		if err := stepWarm(opts); err != nil {
-			// Non-fatal — warming is a quality-of-life pre-fetch, not a
-			// correctness gate. Print the error and keep going so the
-			// user still sees the success banner.
-			fmt.Printf("  %s warm step: %v\n", red("✗"), err)
-		}
-	} else {
-		fmt.Println(dim("[3/3] warm: skipped (--skip-warm)"))
+		fmt.Println(dim("agents: skipped (--skip-agents)"))
 	}
 
 	fmt.Println()
@@ -74,7 +55,7 @@ func Run(opts Options) error {
 	fmt.Println(`  "show me errors in the prod-api kubernetes deployment"`)
 	fmt.Println(`  "what's wrong with GitHub Actions run 12345678"`)
 	fmt.Println()
-	fmt.Println("Sign in later for capsule/parse mode or cache pre-warm:")
+	fmt.Println("Sign in later for capsule/parse mode:")
 	fmt.Println("  codag auth login")
 	fmt.Println()
 	fmt.Println("If your agent was already running, restart it to pick up the new tools.")
@@ -84,7 +65,7 @@ func Run(opts Options) error {
 // stepAgents: detect + register MCP server with each installed agent.
 func stepAgents(opts Options) error {
 	fmt.Println()
-	fmt.Println(bold("[1/3] register MCP server with installed agents"))
+	fmt.Println(bold("Register MCP server with installed agents"))
 	bin, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("locate codag binary: %w", err)

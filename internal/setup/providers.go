@@ -17,7 +17,7 @@ type cloudProvider struct {
 	Fields   []providerField // ordered list of fields to prompt for
 }
 
-// cloudProviders is the list iterated during step 3 of `codag setup`.
+// cloudProviders is the list iterated by the retained provider-auth prompt.
 // Order matters — iterated top-to-bottom in the prompt.
 var cloudProviders = []cloudProvider{
 	{

@@ -10,13 +10,10 @@ import (
 var setupCmd = &cobra.Command{
 	Use:   "setup",
 	Short: "Register the codag MCP server with installed agents",
-	Long: `Interactive setup. Walks through, in order:
+	Long: `Interactive setup for launch:
 
-  1. Detect installed agents (Claude Code, Cursor, Codex) and register
-     codag's MCP server with each.
-  2. Optionally configure provider auth for cloud-side providers
-     (Datadog, Sentry, New Relic, ...) that need API keys to fetch logs.
-  3. Optionally pre-warm from recent logs if you are already signed in.
+  Detect installed agents (Claude Code, Cursor, Codex) and register
+  codag's MCP server with each.
 
 No Codag account is required to run setup or try default compact mode.
 Use 'codag auth login' later for capsule/parse mode and account features.
@@ -26,9 +23,7 @@ existing MCP server entries without clobbering them.
 
 Flags:
   --print-only     Show what would be written without touching disk.
-  --skip-agents    Skip MCP-server registration with agents.
-  --skip-providers Skip per-provider API-key configuration.
-  --skip-warm      Skip the historical-logs pre-warm step.`,
+  --skip-agents    Skip MCP-server registration with agents.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		printOnly, _ := cmd.Flags().GetBool("print-only")
 		skipAuth, _ := cmd.Flags().GetBool("skip-auth")
@@ -43,11 +38,9 @@ Flags:
 			SkipWarm:      skipWarm,
 		})
 		props := map[string]any{
-			"print_only":     printOnly,
-			"skip_auth":      skipAuth,
-			"skip_agents":    skipAgents,
-			"skip_providers": skipProviders,
-			"skip_warm":      skipWarm,
+			"print_only":  printOnly,
+			"skip_auth":   skipAuth,
+			"skip_agents": skipAgents,
 		}
 		if err != nil {
 			addTelemetryError(props, err)
@@ -65,5 +58,7 @@ func init() {
 	_ = setupCmd.Flags().MarkHidden("skip-auth")
 	setupCmd.Flags().Bool("skip-agents", false, "Skip MCP-server agent registration")
 	setupCmd.Flags().Bool("skip-providers", false, "Skip per-provider API-key prompts")
+	_ = setupCmd.Flags().MarkHidden("skip-providers")
 	setupCmd.Flags().Bool("skip-warm", false, "Skip historical-logs pre-warm step")
+	_ = setupCmd.Flags().MarkHidden("skip-warm")
 }

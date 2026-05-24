@@ -3,8 +3,8 @@ package onboard
 import "fmt"
 
 // Plan is a per-source pre-flight: what we'd ingest if the user said yes.
-// Used by `codag setup` (and `codag onboard --dry-run`) to print a
-// summary table before charging the user's LLM credits.
+// Used by warm flows and `codag onboard --dry-run` to print a summary
+// table before charging the user's LLM credits.
 type Plan struct {
 	Source      string
 	Available   bool
