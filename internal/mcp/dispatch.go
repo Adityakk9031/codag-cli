@@ -114,8 +114,7 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 		req.Metadata = map[string]interface{}{"incident_type": incidentType}
 	}
 
-	client := api.New(config.ResolveServer(""))
-	resp, err := client.Compact(req)
+	resp, err := deterministicCompact(req)
 	if err != nil {
 		return "", wrapAPIError(err)
 	}
@@ -138,12 +137,16 @@ func compactRawText(raw string, level, service, incidentType string) (string, er
 	if incidentType != "" {
 		req.Metadata = map[string]interface{}{"incident_type": incidentType}
 	}
-	client := api.New(config.ResolveServer(""))
-	resp, err := client.Compact(req)
+	resp, err := deterministicCompact(req)
 	if err != nil {
 		return "", wrapAPIError(err)
 	}
 	return resp.Text, nil
+}
+
+func deterministicCompact(req api.CapsuleRequest) (*api.CompactResponse, error) {
+	client := api.New(config.ResolveServer(""))
+	return client.FreeCompact(req)
 }
 
 func strArg(args map[string]any, key string) string {

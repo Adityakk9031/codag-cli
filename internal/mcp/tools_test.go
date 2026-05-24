@@ -1,7 +1,11 @@
 package mcp
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/codag-megalith/codag-cli/internal/api"
@@ -95,5 +99,46 @@ func TestWrapAPIErrorBillingRequiredGivesAgentNextSteps(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("message %q missing %q", msg, want)
 		}
+	}
+}
+
+func TestCompactRawTextUsesDeterministicFreeCompact(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	var freeCalls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/anonymous/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      "cda_mcp-test",
+				"token_type": "Bearer",
+			})
+		case "/v1/free/compact":
+			atomic.AddInt32(&freeCalls, 1)
+			if got := r.Header.Get("Authorization"); got != "Bearer cda_mcp-test" {
+				t.Fatalf("Authorization = %q, want anonymous bearer", got)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"text":  "[x1] deterministic summary",
+				"stats": map[string]any{"elapsed_ms": 1},
+			})
+		case "/v1/compact":
+			t.Fatalf("MCP compact path should not call authenticated /v1/compact")
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("CODAG_SERVER", srv.URL)
+
+	got, err := compactRawText("error 42\n", "info", "api", "")
+	if err != nil {
+		t.Fatalf("compactRawText: %v", err)
+	}
+	if got != "[x1] deterministic summary" {
+		t.Fatalf("summary = %q", got)
+	}
+	if freeCalls != 1 {
+		t.Fatalf("freeCalls = %d, want 1", freeCalls)
 	}
 }

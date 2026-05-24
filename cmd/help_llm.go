@@ -37,6 +37,8 @@ If codag MCP tools are available:
 - Use ` + "`wrap`" + ` for local files and provider CLIs without a named tool.
 - Use ` + "`compact`" + ` only for log text that is already in chat or returned by another
   tool and cannot be fetched from disk/provider CLI.
+- MCP log tools return deterministic compact summaries; they do not use the
+  authenticated capsule/parse inference endpoints.
 
 ## CLI fallback patterns
 
@@ -56,8 +58,8 @@ If codag MCP tools are available:
 
 ## Output modes
 
-- ` + "`compact`" + `   Default. Plain-text summary with severity, services,
-  root_cause, evidence lines, and hypotheses.
+- ` + "`compact`" + `   Default. Plain-text deterministic compact summary with
+  severity, services, and representative evidence.
   Best for pasting directly back into your reasoning.
 - ` + "`capsule`" + `   IncidentCapsule JSON. Use when you need structured fields.
 - ` + "`parse`" + `     Just the unique templates. Use when you want the patterns only.

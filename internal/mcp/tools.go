@@ -11,7 +11,7 @@ import (
 func RegisterAll(s *Server) {
 	registerCLITool(s, cliTool{
 		name:     "tail_vercel",
-		summary:  "Tail Vercel deployment logs as a compacted incident capsule.",
+		summary:  "Tail Vercel deployment logs and return a deterministic compact summary.",
 		bin:      "vercel",
 		baseArgs: []string{"logs"},
 		examples: []string{
@@ -22,7 +22,7 @@ func RegisterAll(s *Server) {
 	})
 	registerCLITool(s, cliTool{
 		name:     "tail_kubernetes",
-		summary:  "Tail logs from a Kubernetes pod / deployment / namespace as a compacted incident capsule.",
+		summary:  "Tail logs from a Kubernetes pod / deployment / namespace and return a deterministic compact summary.",
 		bin:      "kubectl",
 		baseArgs: []string{"logs"},
 		examples: []string{
@@ -33,7 +33,7 @@ func RegisterAll(s *Server) {
 	})
 	registerCLITool(s, cliTool{
 		name:     "tail_aws_logs",
-		summary:  "Tail an AWS CloudWatch log group as a compacted incident capsule.",
+		summary:  "Tail an AWS CloudWatch log group and return a deterministic compact summary.",
 		bin:      "aws",
 		baseArgs: []string{"logs", "tail"},
 		examples: []string{
@@ -44,7 +44,7 @@ func RegisterAll(s *Server) {
 	})
 	registerCLITool(s, cliTool{
 		name:     "tail_gh_actions",
-		summary:  "Get the log of a GitHub Actions run as a compacted incident capsule.",
+		summary:  "Get the log of a GitHub Actions run and return a deterministic compact summary.",
 		bin:      "gh",
 		baseArgs: []string{"run", "view"},
 		examples: []string{
@@ -55,7 +55,7 @@ func RegisterAll(s *Server) {
 	})
 	registerCLITool(s, cliTool{
 		name:     "tail_docker",
-		summary:  "Tail a docker container as a compacted incident capsule.",
+		summary:  "Tail a docker container and return a deterministic compact summary.",
 		bin:      "docker",
 		baseArgs: []string{"logs"},
 		examples: []string{
@@ -66,7 +66,7 @@ func RegisterAll(s *Server) {
 
 	s.Register(Tool{
 		Name: "wrap",
-		Description: `Run any allowlisted log-fetching or log-reading command and return a compacted incident capsule.
+		Description: `Run any allowlisted log-fetching or log-reading command and return a deterministic compact summary.
 
 USE THIS:
 - For LOCAL FILES: bin="cat" / "tail" / "head" / "zcat" with the file path in args.
@@ -111,7 +111,7 @@ stern, and logcli query.`,
 
 	s.Register(Tool{
 		Name: "compact",
-		Description: `Compact a raw blob of already-fetched log text into an incident capsule.
+		Description: `Compact a raw blob of already-fetched log text into a deterministic compact summary.
 
 USE THIS only when the log content is NOT on disk and NOT fetchable via a
 provider CLI — e.g. the user pasted log lines directly into chat, or an

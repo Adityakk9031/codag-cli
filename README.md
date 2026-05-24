@@ -140,7 +140,10 @@ CODAG_CONSOLE=http://localhost:3000 codag auth login
 After `codag setup`, supported agents can call Codag tools directly instead of
 fetching raw logs through shell commands. For example, an agent can call
 `tail_kubernetes`, `tail_aws_logs`, or the generic `wrap` tool and receive a
-compact capsule instead of thousands of raw log lines.
+deterministic compact summary instead of thousands of raw log lines.
+
+MCP log tools use the hosted deterministic compact path directly. They do not
+call the authenticated capsule/parse inference endpoints.
 
 If your Codag org runs out of credits or needs a billing action, MCP tool errors
 include a stable marker such as `CODAG_CREDITS_EXHAUSTED` and tell the agent to
