@@ -1,12 +1,15 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/codag-megalith/codag-cli/internal/api"
 )
@@ -100,6 +103,41 @@ func TestWrapAPIErrorBillingRequiredGivesAgentNextSteps(t *testing.T) {
 			t.Fatalf("message %q missing %q", msg, want)
 		}
 	}
+}
+
+func TestMCPErrorCodeClassifies(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{api.ErrUnauthenticated, "unauthenticated"},
+		{api.ErrQuotaExceeded, "quota_exceeded"},
+		{api.ErrBillingRequired, "billing_required"},
+		{&api.HTTPError{Status: 500}, "http_error"},
+		{&api.BillingError{UpgradePath: "/dashboard/billing"}, "billing_required"},
+		{context.DeadlineExceeded, "timeout"},
+		{context.Canceled, "canceled"},
+		{errors.New("boom"), "unknown"},
+	}
+	for _, c := range cases {
+		props := map[string]any{}
+		if got := mcpErrorCode(c.err, props); got != c.want {
+			t.Fatalf("mcpErrorCode(%v) = %q, want %q", c.err, got, c.want)
+		}
+	}
+	// Structured detail is stamped onto props for the HTTP case.
+	props := map[string]any{}
+	mcpErrorCode(&api.HTTPError{Status: 503}, props)
+	if props["http_status"] != 503 {
+		t.Fatalf("http_status not stamped: %v", props["http_status"])
+	}
+}
+
+func TestCaptureToolCallNoPanicWhenTelemetryDisabled(t *testing.T) {
+	// analytics client is uninitialized in tests, so Capture is a no-op; this
+	// just guards against a nil-deref / panic regression in the chokepoint.
+	captureToolCall("compact", time.Now(), nil)
+	captureToolCall("tail_vercel", time.Now(), api.ErrUnauthenticated)
 }
 
 func TestCompactRawTextUsesDeterministicFreeCompact(t *testing.T) {
