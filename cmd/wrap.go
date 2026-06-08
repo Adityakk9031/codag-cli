@@ -58,7 +58,7 @@ func startSpinner(label string, quiet bool) func() {
 
 var wrapCmd = &cobra.Command{
 	Use:   "wrap [-- ] [command] [args...]",
-	Short: "Compress logs from a command, a file, or stdin into an incident capsule",
+	Short: "Compress logs from a command, a file, or stdin into a compact incident summary",
 	Long: `Three input shapes, one command:
 
   1. Wrap a child command:
@@ -73,10 +73,31 @@ var wrapCmd = &cobra.Command{
        $ vercel logs --since 1h | codag wrap
        $ cat /var/log/app.log  | codag wrap --service api
 
-In all three cases the result is a compact incident
-capsule. Use --mode capsule for the structured JSON or --mode parse for
-the raw templater output.`,
+Default output is a terse compact incident summary for agents and terminals.
+Use --mode capsule for the structured JSON capsule, or --mode parse for the
+raw templater output.`,
 	RunE: runWrap,
+}
+
+const wrapUsageExamples = "Try one of:\n" +
+	"  codag wrap -- cat ./app.log\n" +
+	"  codag wrap -- vercel logs --since=1h\n" +
+	"  codag wrap -- docker logs --tail=1000 <container>\n" +
+	"  kubectl logs my-pod -n prod --tail=1000 | codag wrap --service api\n" +
+	"\n" +
+	"No logs handy? Try a tiny demo:\n" +
+	"  yes 'ERROR api db pool timeout active=20 waiting=30 path=/api/orders' | head -20 | codag wrap --service api"
+
+func wrapNoInputError() error {
+	return fmt.Errorf("codag wrap needs log input. Pass a command after `--` or pipe logs on stdin.\n\n%s", wrapUsageExamples)
+}
+
+func wrapEmptyInputError(source string) error {
+	return fmt.Errorf("%s produced no log lines. Run the log command by itself first, then wrap it once it prints logs.\n\n%s", source, wrapUsageExamples)
+}
+
+func wrapAuthRequiredError(mode string) error {
+	return fmt.Errorf("--mode %s needs a signed-in Codag account.\n\nRun:\n  codag auth login\n\nThen retry:\n  codag wrap --mode %s -- <your log command>\n\nIf you only need the compact summary, omit --mode %s; default compact mode works without login:\n  codag wrap -- <your log command>", mode, mode, mode)
 }
 
 func init() {
@@ -106,16 +127,14 @@ func runWrap(cmd *cobra.Command, args []string) error {
 	} else {
 		stat, _ := os.Stdin.Stat()
 		if (stat.Mode() & os.ModeCharDevice) != 0 {
-			return fmt.Errorf("no input — pass `-- <command>` or pipe logs in via stdin\n" +
-				"  e.g. `codag wrap -- vercel logs --since=1h`\n" +
-				"       `cat /var/log/app.log | codag wrap`")
+			return wrapNoInputError()
 		}
 		lines, err = readLines(os.Stdin)
 		if err != nil {
 			return fmt.Errorf("read stdin: %w", err)
 		}
 		if len(lines) == 0 {
-			return fmt.Errorf("stdin produced no log lines")
+			return wrapEmptyInputError("stdin")
 		}
 		err = nil
 	}
@@ -213,9 +232,9 @@ func runWrap(cmd *cobra.Command, args []string) error {
 		if errors.Is(apiErr, api.ErrUnauthenticated) {
 			switch mode {
 			case "capsule":
-				return fmt.Errorf("--mode capsule requires signing in; run `codag auth login`")
+				return wrapAuthRequiredError("capsule")
 			case "parse":
-				return fmt.Errorf("--mode parse requires signing in; run `codag auth login`")
+				return wrapAuthRequiredError("parse")
 			}
 		}
 		return apiErr
@@ -237,9 +256,9 @@ func readChildOutput(args []string) (lines []string, runErr error, fatalErr erro
 	lines, runErr = childexec.Collect(context.Background(), args[0], args[1:], wrapMaxLines, wrapTimeout)
 	if len(lines) == 0 {
 		if runErr != nil {
-			return nil, nil, fmt.Errorf("child command failed and produced no output: %w", runErr)
+			return nil, nil, fmt.Errorf("child command failed and produced no log lines: %s\nunderlying error: %w\n\n%s", strings.Join(args, " "), runErr, wrapUsageExamples)
 		}
-		return nil, nil, fmt.Errorf("child command produced no log lines")
+		return nil, nil, wrapEmptyInputError("child command `" + strings.Join(args, " ") + "`")
 	}
 	if errors.Is(runErr, context.DeadlineExceeded) {
 		runErr = nil

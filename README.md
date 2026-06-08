@@ -1,6 +1,6 @@
 # codag CLI
 
-Codag compresses noisy log streams into compact incident capsules for AI agents.
+Codag compresses noisy log streams into compact incident summaries for AI agents.
 It is built for the moment when raw distributed-systems logs are too large to
 fit in context, too expensive to ship directly to a model, or too slow for an
 agent to reason over line by line.
@@ -63,6 +63,12 @@ codag wrap -- cat /path/to/app.log
 `codag setup` registers the Codag MCP server with supported agents. It does
 not sign you in and does not require a Codag account.
 
+If you do not have logs handy yet, try the wrapper with a tiny stream:
+
+```bash
+yes 'ERROR api db pool timeout active=20 waiting=30 path=/api/orders' | head -20 | codag wrap --service api
+```
+
 Sign in only when you want account-backed features such as capsule/parse mode,
 cache pre-warm, billing/quota management, or account-linked usage:
 
@@ -95,7 +101,7 @@ export CODAG_UPDATE_CHECK=0
 
 | Command | Use |
 |---|---|
-| `codag wrap -- <cmd>` | Run any log command and return a compact summary. |
+| `codag wrap -- <cmd>` | Run any log command and return a compact incident summary. |
 | `codag wrap --mode capsule -- <cmd>` | Return the structured JSON incident capsule. |
 | `codag wrap --mode parse -- <cmd>` | Return the templated parse output. |
 | `codag onboard` | Pre-warm the template cache from recent historical logs. |
