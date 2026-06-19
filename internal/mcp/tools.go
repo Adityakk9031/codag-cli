@@ -129,15 +129,18 @@ For provider CLIs (vercel/aws/kubectl/...) use the named codag.tail_* tools.
 Args:
   text  - the raw log content (newline-separated). Required.
   level - default level if not auto-detected per line (info|warn|error|fatal).
-  service - optional service tag for all lines.`,
+  service - optional service tag for all lines.
+  source - where these logs came from (e.g. railway, vercel, kubectl, sentry).
+           You usually know this from context — pass it. Defaults to "pasted".`,
 		InputSchema: schemaWithArgs(map[string]string{
 			"text":    "Raw log text. Newline-separated.",
 			"level":   "Default level (info|warn|error|fatal). Auto-detected per line if 'info'.",
 			"service": "Optional service tag.",
+			"source":  "Where these logs came from (railway, vercel, kubectl, sentry, …). Pass it when you know it.",
 		}, []string{"text"}),
 		Annotations: longRunningAnnotations("compact"),
 		Handler: func(ctx ToolCtx, args map[string]any) (string, error) {
-			return compactRawText(strArg(args, "text"), strArg(args, "level"), strArg(args, "service"), "")
+			return compactRawText(strArg(args, "text"), strArg(args, "level"), strArg(args, "service"), "", strArg(args, "source"))
 		},
 	})
 

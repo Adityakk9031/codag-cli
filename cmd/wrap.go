@@ -13,6 +13,7 @@ import (
 	"github.com/codag-megalith/codag-cli/internal/analytics"
 	"github.com/codag-megalith/codag-cli/internal/api"
 	childexec "github.com/codag-megalith/codag-cli/internal/exec"
+	"github.com/codag-megalith/codag-cli/internal/source"
 	"github.com/spf13/cobra"
 )
 
@@ -102,6 +103,7 @@ func wrapAuthRequiredError(mode string) error {
 
 func init() {
 	wrapCmd.Flags().String("service", "", "Service tag for these lines")
+	wrapCmd.Flags().String("source", "", "Where the logs came from (auto-detected from the wrapped command; e.g. railway, vercel, kubectl). Override to label explicitly.")
 	wrapCmd.Flags().String("level", "info", "Default level for lines lacking a level")
 	wrapCmd.Flags().String("incident-type", "", "Incident type label (free-form)")
 	wrapCmd.Flags().String("mode", "compact", "Output mode: compact | capsule | parse")
@@ -141,7 +143,12 @@ func runWrap(cmd *cobra.Command, args []string) error {
 
 	level, _ := cmd.Flags().GetString("level")
 	service, _ := cmd.Flags().GetString("service")
+	sourceFlag, _ := cmd.Flags().GetString("source")
 	incType, _ := cmd.Flags().GetString("incident-type")
+	// Attribute where these logs came from so usage analytics can answer "where
+	// do my logs originate". `args` is the wrapped command (empty on the stdin
+	// path → "stdin").
+	src := source.Detect(args, sourceFlag)
 	asJSON, _ := cmd.Flags().GetBool("json")
 	quiet, _ := cmd.Flags().GetBool("quiet")
 
@@ -185,9 +192,7 @@ func runWrap(cmd *cobra.Command, args []string) error {
 	case "capsule":
 		records := linesToRecords(lines, level, service)
 		req := api.CapsuleRequest{Lines: records}
-		if incType != "" {
-			req.Metadata = map[string]interface{}{"incident_type": incType}
-		}
+		req.Metadata = source.Metadata(incType, src)
 		stopSpinner := startSpinner("compacting", quiet)
 		resp, cerr := client.Capsule(req)
 		stopSpinner()
@@ -206,9 +211,7 @@ func runWrap(cmd *cobra.Command, args []string) error {
 	default: // compact
 		records := linesToRecords(lines, level, service)
 		req := api.CapsuleRequest{Lines: records}
-		if incType != "" {
-			req.Metadata = map[string]interface{}{"incident_type": incType}
-		}
+		req.Metadata = source.Metadata(incType, src)
 		stopSpinner := startSpinner("compacting", quiet)
 		resp, cerr := client.Compact(req)
 		stopSpinner()

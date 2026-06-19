@@ -67,6 +67,9 @@ If codag MCP tools are available:
 ## Useful flags
 
 - ` + "`--service <name>`" + `        Tag the lines (e.g. ` + "`--service api`" + `).
+- ` + "`--source <name>`" + `         Where the logs came from. Auto-detected from the
+  wrapped command (railway, vercel, kubectl, …) or ` + "`stdin`" + ` for a bare pipe;
+  pass ` + "`--source`" + ` to override.
 - ` + "`--incident-type <label>`" + ` Free-form label for the capsule.
 - ` + "`--quiet`" + `                  Suppress the stderr summary line.
 - ` + "`--json`" + `                   Emit machine-readable JSON to stdout.

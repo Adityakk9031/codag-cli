@@ -156,6 +156,13 @@ func TestCompactRawTextUsesDeterministicFreeCompact(t *testing.T) {
 			if got := r.Header.Get("Authorization"); got != "Bearer cda_mcp-test" {
 				t.Fatalf("Authorization = %q, want anonymous bearer", got)
 			}
+			var body struct {
+				Metadata map[string]any `json:"metadata"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Metadata["source"] != "railway" {
+				t.Fatalf("request metadata.source = %v, want railway", body.Metadata["source"])
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"text":  "[x1] deterministic summary",
 				"stats": map[string]any{"elapsed_ms": 1},
@@ -169,7 +176,7 @@ func TestCompactRawTextUsesDeterministicFreeCompact(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("CODAG_SERVER", srv.URL)
 
-	got, err := compactRawText("error 42\n", "info", "api", "")
+	got, err := compactRawText("error 42\n", "info", "api", "", "railway")
 	if err != nil {
 		t.Fatalf("compactRawText: %v", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/codag-megalith/codag-cli/internal/api"
 	"github.com/codag-megalith/codag-cli/internal/config"
 	childexec "github.com/codag-megalith/codag-cli/internal/exec"
+	"github.com/codag-megalith/codag-cli/internal/source"
 )
 
 const (
@@ -110,9 +111,10 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 
 	records := linesToRecords(lines, level, service)
 	req := api.CapsuleRequest{Lines: records}
-	if incidentType != "" {
-		req.Metadata = map[string]interface{}{"incident_type": incidentType}
-	}
+	// The agent knows where these logs came from — it just ran the command.
+	// Detect deterministically from the wrapped command (cmd + args).
+	src := source.Detect(append([]string{cmd}, args...), "")
+	req.Metadata = source.Metadata(incidentType, src)
 
 	resp, err := deterministicCompact(req)
 	if err != nil {
@@ -121,7 +123,7 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 	return resp.Text, nil
 }
 
-func compactRawText(raw string, level, service, incidentType string) (string, error) {
+func compactRawText(raw string, level, service, incidentType, src string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("empty input")
 	}
@@ -134,9 +136,12 @@ func compactRawText(raw string, level, service, incidentType string) (string, er
 	}
 	records := linesToRecords(lines, level, service)
 	req := api.CapsuleRequest{Lines: records}
-	if incidentType != "" {
-		req.Metadata = map[string]interface{}{"incident_type": incidentType}
+	// No command to detect from — the agent supplies the source. Fall back to
+	// "pasted" (honest: the logs were pasted into the agent) so it's never null.
+	if strings.TrimSpace(src) == "" {
+		src = "pasted"
 	}
+	req.Metadata = source.Metadata(incidentType, src)
 	resp, err := deterministicCompact(req)
 	if err != nil {
 		return "", wrapAPIError(err)
