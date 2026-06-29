@@ -3,6 +3,7 @@ package cmd
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWrapNoInputErrorTeachesHappyPath(t *testing.T) {
@@ -36,6 +37,21 @@ func TestWrapAuthRequiredErrorOffersCompactFallback(t *testing.T) {
 	}
 }
 
+func TestWrapProRequiredErrorLinksBilling(t *testing.T) {
+	t.Setenv("CODAG_CONSOLE", "https://console.example.test")
+	msg := wrapProRequiredError("parse", "/dashboard/billing").Error()
+	for _, want := range []string{
+		"--mode parse needs Codag Pro",
+		"https://console.example.test/dashboard/billing",
+		"codag wrap --mode parse -- <your log command>",
+		"default compact mode uses Free or Pro",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("pro error missing %q in:\n%s", want, msg)
+		}
+	}
+}
+
 func TestWrapHelpDistinguishesCompactAndCapsule(t *testing.T) {
 	if strings.Contains(wrapCmd.Short, "incident capsule") {
 		t.Fatalf("wrap short help still says incident capsule: %q", wrapCmd.Short)
@@ -49,5 +65,18 @@ func TestWrapHelpDistinguishesCompactAndCapsule(t *testing.T) {
 		if !strings.Contains(combined, want) {
 			t.Fatalf("wrap help missing %q in:\n%s", want, combined)
 		}
+	}
+}
+
+func TestWrapEventPropsIncludesCanonicalLineCount(t *testing.T) {
+	props := wrapEventProps("compact", true, 100, 25, 50*time.Millisecond, 7, nil)
+	if props["line_count"] != 7 {
+		t.Fatalf("line_count = %v, want 7", props["line_count"])
+	}
+	if props["input_lines"] != 7 {
+		t.Fatalf("input_lines = %v, want 7", props["input_lines"])
+	}
+	if props["input_kind"] != "child" {
+		t.Fatalf("input_kind = %v, want child", props["input_kind"])
 	}
 }

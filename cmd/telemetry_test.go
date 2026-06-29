@@ -48,6 +48,13 @@ func TestAddTelemetryErrorClassifiesKnownSentinels(t *testing.T) {
 	if got := props["error_code"]; got != "quota_exceeded" {
 		t.Fatalf("error_code = %v, want quota_exceeded", got)
 	}
+
+	props = map[string]any{}
+	addTelemetryError(props, fmt.Errorf("wrapped: %w", api.ErrOverloaded))
+
+	if got := props["error_code"]; got != "overloaded" {
+		t.Fatalf("error_code = %v, want overloaded", got)
+	}
 }
 
 func TestAddTelemetryErrorCapturesChildExitCode(t *testing.T) {

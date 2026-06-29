@@ -25,6 +25,8 @@ func addTelemetryError(props map[string]any, err error) {
 		code = "unauthenticated"
 	case errors.Is(err, api.ErrQuotaExceeded):
 		code = "quota_exceeded"
+	case errors.Is(err, api.ErrOverloaded):
+		code = "overloaded"
 	case errors.As(err, &httpErr):
 		code = "http_error"
 		props["http_status"] = httpErr.Status

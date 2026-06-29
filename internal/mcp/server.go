@@ -369,6 +369,8 @@ func mcpErrorCode(err error, props map[string]any) string {
 		return "unauthenticated"
 	case errors.Is(err, api.ErrQuotaExceeded):
 		return "quota_exceeded"
+	case errors.Is(err, api.ErrOverloaded):
+		return "overloaded"
 	case errors.As(err, &httpErr):
 		props["http_status"] = httpErr.Status
 		return "http_error"

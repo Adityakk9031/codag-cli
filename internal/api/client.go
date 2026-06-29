@@ -29,6 +29,10 @@ var ErrUnauthenticated = errors.New("not signed in (or refresh failed); run `cod
 // quota count) is preserved for users who need the exact number.
 var ErrQuotaExceeded = errors.New("warm quota exceeded for today")
 
+// ErrOverloaded is returned when Codag is temporarily unable to accept more
+// synchronous work. This is retryable and distinct from billing/quota.
+var ErrOverloaded = errors.New("codag is busy; retry later")
+
 // ErrBillingRequired is returned when the server blocks a metered call
 // because the org needs a billing action: out of included credits,
 // subscription past due, etc. Callers should surface a clear upgrade path
@@ -41,6 +45,34 @@ type BillingError struct {
 	Detail      string
 	UpgradePath string
 	Body        string
+}
+
+// RateLimitError carries the machine-readable detail and Retry-After hint from
+// a 429 that is not a warm quota exhaustion.
+type RateLimitError struct {
+	Detail     string
+	RetryAfter string
+	Body       string
+}
+
+func (e *RateLimitError) Error() string {
+	if e == nil {
+		return ErrOverloaded.Error()
+	}
+	if e.RetryAfter != "" {
+		return fmt.Sprintf("%s: retry after %s seconds", ErrOverloaded, e.RetryAfter)
+	}
+	if e.Detail != "" {
+		return fmt.Sprintf("%s: %s", ErrOverloaded, e.Detail)
+	}
+	if e.Body != "" {
+		return fmt.Sprintf("%s: %s", ErrOverloaded, e.Body)
+	}
+	return ErrOverloaded.Error()
+}
+
+func (e *RateLimitError) Unwrap() error {
+	return ErrOverloaded
 }
 
 func (e *BillingError) Error() string {
@@ -135,8 +167,11 @@ type CapsuleResponse struct {
 }
 
 type CompactResponse struct {
-	Text  string `json:"text"`
-	Stats Stats  `json:"stats"`
+	Text            string `json:"text"`
+	Stats           Stats  `json:"stats"`
+	CompactEngine   string `json:"compact_engine,omitempty"`
+	CompactFallback string `json:"compact_fallback,omitempty"`
+	CompactError    string `json:"compact_error,omitempty"`
 }
 
 type AnonymousTokenResponse struct {
@@ -328,8 +363,7 @@ func (c *Client) do(method, path string, body any, out any) error {
 			}
 		}
 		if resp.StatusCode == http.StatusTooManyRequests {
-			// Wrap with the sentinel so callers can errors.Is(err, ErrQuotaExceeded).
-			return fmt.Errorf("%w: %s", ErrQuotaExceeded, body)
+			return rateLimitError(resp, body)
 		}
 		return &HTTPError{Status: resp.StatusCode, Body: body}
 	}
@@ -446,7 +480,7 @@ func decodeHTTPResponse(resp *http.Response, respBody []byte, out any) error {
 			}
 		}
 		if resp.StatusCode == http.StatusTooManyRequests {
-			return fmt.Errorf("%w: %s", ErrQuotaExceeded, body)
+			return rateLimitError(resp, body)
 		}
 		return &HTTPError{Status: resp.StatusCode, Body: body}
 	}
@@ -466,6 +500,18 @@ func responseDetail(body string) string {
 		}
 	}
 	return body
+}
+
+func rateLimitError(resp *http.Response, body string) error {
+	detail := responseDetail(body)
+	if strings.Contains(strings.ToLower(detail), "quota") {
+		return fmt.Errorf("%w: %s", ErrQuotaExceeded, body)
+	}
+	return &RateLimitError{
+		Detail:     detail,
+		RetryAfter: resp.Header.Get("Retry-After"),
+		Body:       body,
+	}
 }
 
 func readBody(r io.Reader, limit int64) ([]byte, error) {

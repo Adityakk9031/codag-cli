@@ -105,6 +105,49 @@ func TestWrapAPIErrorBillingRequiredGivesAgentNextSteps(t *testing.T) {
 	}
 }
 
+func TestWrapAPIErrorProRequiredUsesDedicatedMarker(t *testing.T) {
+	t.Setenv("CODAG_CONSOLE", "https://console.example.test")
+	err := wrapAPIError(&api.BillingError{
+		Detail:      "pro_required",
+		UpgradePath: "/dashboard/billing",
+		Body:        `{"detail":"pro_required"}`,
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"CODAG_PRO_REQUIRED",
+		"Codag Pro is required",
+		"https://console.example.test/dashboard/billing",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("message %q missing %q", msg, want)
+		}
+	}
+}
+
+func TestWrapAPIErrorOverloadedGivesRetryHint(t *testing.T) {
+	err := wrapAPIError(&api.RateLimitError{
+		Detail:     "mvp_sync_overloaded",
+		RetryAfter: "5",
+		Body:       `{"detail":"mvp_sync_overloaded"}`,
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"CODAG_OVERLOADED",
+		"Retry after 5 seconds",
+		"Retry the original request shortly",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("message %q missing %q", msg, want)
+		}
+	}
+}
+
 func TestMCPErrorCodeClassifies(t *testing.T) {
 	cases := []struct {
 		err  error
@@ -112,6 +155,7 @@ func TestMCPErrorCodeClassifies(t *testing.T) {
 	}{
 		{api.ErrUnauthenticated, "unauthenticated"},
 		{api.ErrQuotaExceeded, "quota_exceeded"},
+		{api.ErrOverloaded, "overloaded"},
 		{api.ErrBillingRequired, "billing_required"},
 		{&api.HTTPError{Status: 500}, "http_error"},
 		{&api.BillingError{UpgradePath: "/dashboard/billing"}, "billing_required"},
@@ -140,7 +184,7 @@ func TestCaptureToolCallNoPanicWhenTelemetryDisabled(t *testing.T) {
 	captureToolCall("tail_vercel", time.Now(), api.ErrUnauthenticated)
 }
 
-func TestCompactRawTextUsesDeterministicFreeCompact(t *testing.T) {
+func TestCompactRawTextUsesPlanAwareCompactWithAnonymousFallback(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	var freeCalls int32
@@ -151,6 +195,8 @@ func TestCompactRawTextUsesDeterministicFreeCompact(t *testing.T) {
 				"token":      "cda_mcp-test",
 				"token_type": "Bearer",
 			})
+		case "/v1/compact":
+			t.Fatalf("unauthenticated MCP compact should fall back before HTTP /v1/compact")
 		case "/v1/free/compact":
 			atomic.AddInt32(&freeCalls, 1)
 			if got := r.Header.Get("Authorization"); got != "Bearer cda_mcp-test" {
@@ -167,8 +213,6 @@ func TestCompactRawTextUsesDeterministicFreeCompact(t *testing.T) {
 				"text":  "[x1] deterministic summary",
 				"stats": map[string]any{"elapsed_ms": 1},
 			})
-		case "/v1/compact":
-			t.Fatalf("MCP compact path should not call authenticated /v1/compact")
 		default:
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}

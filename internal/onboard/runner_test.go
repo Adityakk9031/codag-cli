@@ -179,6 +179,34 @@ func TestRunner_PartialFailureSurfacesInStats(t *testing.T) {
 	}
 }
 
+func TestRunner_ZeroLineSourceIsFailure(t *testing.T) {
+	var warmCalled bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		warmCalled = true
+		t.Fatalf("unexpected warm request to %s", r.URL.Path)
+	}))
+	defer srv.Close()
+	client := authedClient(t, srv.URL)
+	runner := onboard.NewRunner(client)
+	runner.Workers = 1
+	src := stubSource{name: "empty", available: true, lines: nil}
+
+	stats, err := runner.Run(context.Background(), &config.Config{},
+		[]onboard.Source{src}, onboard.FetchOpts{MaxLines: 10})
+	if err == nil {
+		t.Fatal("expected zero-line source error")
+	}
+	if warmCalled {
+		t.Fatal("zero-line source should not call warm endpoint")
+	}
+	r := stats.Report()
+	for _, want := range []string{"empty", "FAILED", "no log lines emitted", "widen --since"} {
+		if !strings.Contains(r, want) {
+			t.Fatalf("zero-line report missing %q in:\n%s", want, r)
+		}
+	}
+}
+
 // TestRunner_QuotaErrorReportedCleanly asserts the runner translates an
 // api.ErrQuotaExceeded from a 429 into a friendly stats row, not a
 // generic "server returned 429" string.

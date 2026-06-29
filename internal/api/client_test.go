@@ -52,6 +52,66 @@ func TestClientMapsPaymentRequiredToBillingError(t *testing.T) {
 	}
 }
 
+func TestClientMapsOverload429ToRateLimitError(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := config.Save(&config.Config{
+		AccessToken: "AT-test",
+		ExpiresAt:   time.Now().Add(time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"detail":"mvp_sync_overloaded"}`))
+	}))
+	defer srv.Close()
+
+	c := api.New(srv.URL)
+	_, err := c.Compact(api.CapsuleRequest{
+		Lines: []api.LineRecord{{LineID: 0, Message: "x"}},
+	})
+	if !errors.Is(err, api.ErrOverloaded) {
+		t.Fatalf("error = %v, want ErrOverloaded", err)
+	}
+	if errors.Is(err, api.ErrQuotaExceeded) {
+		t.Fatalf("overload must not be classified as quota: %v", err)
+	}
+	var rate *api.RateLimitError
+	if !errors.As(err, &rate) {
+		t.Fatalf("error = %T, want RateLimitError", err)
+	}
+	if rate.Detail != "mvp_sync_overloaded" || rate.RetryAfter != "5" {
+		t.Fatalf("rate detail=%q retry=%q", rate.Detail, rate.RetryAfter)
+	}
+}
+
+func TestClientKeepsWarmQuota429AsQuotaExceeded(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := config.Save(&config.Config{
+		AccessToken: "AT-test",
+		ExpiresAt:   time.Now().Add(time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"detail":"warm quota exceeded: org has 0 MB remaining"}`))
+	}))
+	defer srv.Close()
+
+	c := api.New(srv.URL)
+	_, err := c.WarmCache(api.WarmRequest{Lines: []string{"x"}, Source: "test"})
+	if !errors.Is(err, api.ErrQuotaExceeded) {
+		t.Fatalf("error = %v, want ErrQuotaExceeded", err)
+	}
+	if errors.Is(err, api.ErrOverloaded) {
+		t.Fatalf("warm quota must not be classified as overload: %v", err)
+	}
+}
+
 type failingTransport struct{}
 
 func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {

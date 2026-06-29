@@ -146,10 +146,11 @@ CODAG_CONSOLE=http://localhost:3000 codag auth login
 After `codag setup`, supported agents can call Codag tools directly instead of
 fetching raw logs through shell commands. For example, an agent can call
 `tail_kubernetes`, `tail_aws_logs`, or the generic `wrap` tool and receive a
-deterministic compact summary instead of thousands of raw log lines.
+compact summary instead of thousands of raw log lines.
 
-MCP log tools use the hosted deterministic compact path directly. They do not
-call the authenticated capsule/parse inference endpoints.
+MCP log tools use the same compact endpoint as `codag wrap`: signed-in
+workspaces follow the Free/Pro plan, and signed-out tools fall back to the
+hosted deterministic Free path.
 
 If your Codag org runs out of credits or needs a billing action, MCP tool errors
 include a stable marker such as `CODAG_CREDITS_EXHAUSTED` and tell the agent to
@@ -162,11 +163,14 @@ to the configured Codag API server for compression. Provider credentials used by
 local source connectors stay in your local Codag config unless a provider API
 request itself requires them.
 
-When you are not signed in, `codag wrap` in the default compact mode falls back
-to the hosted free deterministic templating path. The CLI mints and stores a
-server-issued anonymous `cda_...` token, calls `/v1/free/compact`, and reuses the
-token until you log in. Anonymous `--mode capsule` and `--mode parse` still
-require login because those modes use the authenticated inference pipeline.
+When you are signed in, `codag wrap` in the default compact mode uses the current
+workspace plan: Codag Free returns deterministic compaction, and Codag Pro
+returns the hosted inference compaction path with deterministic fallback. When
+you are not signed in, compact mode falls back to the hosted free deterministic
+path. The CLI mints and stores a server-issued anonymous `cda_...` token, calls
+`/v1/free/compact`, and reuses the token until you log in. Anonymous
+`--mode capsule` and `--mode parse` still require login and Codag Pro because
+those modes use the authenticated inference pipeline.
 
 Use `CODAG_SERVER` or `codag config set server <url>` to point the CLI at a
 self-hosted, staging, or local API.

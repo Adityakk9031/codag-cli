@@ -42,6 +42,9 @@ func errBillingHint(err error) error {
 			upgradePath = bill.UpgradePath
 		}
 		switch bill.Detail {
+		case "pro_required":
+			marker = "CODAG_PRO_REQUIRED"
+			reason = "Codag Pro is required for this inference feature"
 		case "quota_exceeded":
 			marker = "CODAG_CREDITS_EXHAUSTED"
 			reason = "codag credits are exhausted for this org"
@@ -56,6 +59,15 @@ func errBillingHint(err error) error {
 
 	return fmt.Errorf("%s: %s. Tell the user to upgrade or manage billing at %s, or run `codag disable` to remove codag's MCP tools from their agents. After upgrading, retry the original request.",
 		marker, reason, billingURL(upgradePath))
+}
+
+func errOverloadedHint(err error) error {
+	retry := ""
+	var rate *api.RateLimitError
+	if errors.As(err, &rate) && rate.RetryAfter != "" {
+		retry = " Retry after " + rate.RetryAfter + " seconds."
+	}
+	return fmt.Errorf("CODAG_OVERLOADED: codag is temporarily busy.%s Retry the original request shortly.", retry)
 }
 
 func billingURL(path string) string {
@@ -78,6 +90,9 @@ func wrapAPIError(err error) error {
 	}
 	if errors.Is(err, api.ErrBillingRequired) {
 		return errBillingHint(err)
+	}
+	if errors.Is(err, api.ErrOverloaded) {
+		return errOverloadedHint(err)
 	}
 	return err
 }
@@ -116,7 +131,7 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 	src := source.Detect(append([]string{cmd}, args...), "")
 	req.Metadata = source.Metadata(incidentType, src)
 
-	resp, err := deterministicCompact(req)
+	resp, err := planAwareCompact(req)
 	if err != nil {
 		return "", wrapAPIError(err)
 	}
@@ -142,16 +157,16 @@ func compactRawText(raw string, level, service, incidentType, src string) (strin
 		src = "pasted"
 	}
 	req.Metadata = source.Metadata(incidentType, src)
-	resp, err := deterministicCompact(req)
+	resp, err := planAwareCompact(req)
 	if err != nil {
 		return "", wrapAPIError(err)
 	}
 	return resp.Text, nil
 }
 
-func deterministicCompact(req api.CapsuleRequest) (*api.CompactResponse, error) {
+func planAwareCompact(req api.CapsuleRequest) (*api.CompactResponse, error) {
 	client := api.New(config.ResolveServer(""))
-	return client.FreeCompact(req)
+	return client.Compact(req)
 }
 
 func strArg(args map[string]any, key string) string {

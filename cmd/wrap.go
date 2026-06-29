@@ -12,6 +12,7 @@ import (
 
 	"github.com/codag-megalith/codag-cli/internal/analytics"
 	"github.com/codag-megalith/codag-cli/internal/api"
+	"github.com/codag-megalith/codag-cli/internal/config"
 	childexec "github.com/codag-megalith/codag-cli/internal/exec"
 	"github.com/codag-megalith/codag-cli/internal/source"
 	"github.com/spf13/cobra"
@@ -99,6 +100,16 @@ func wrapEmptyInputError(source string) error {
 
 func wrapAuthRequiredError(mode string) error {
 	return fmt.Errorf("--mode %s needs a signed-in Codag account.\n\nRun:\n  codag auth login\n\nThen retry:\n  codag wrap --mode %s -- <your log command>\n\nIf you only need the compact summary, omit --mode %s; default compact mode works without login:\n  codag wrap -- <your log command>", mode, mode, mode)
+}
+
+func wrapProRequiredError(mode string, upgradePath string) error {
+	if upgradePath == "" {
+		upgradePath = "/dashboard/billing"
+	}
+	if !strings.HasPrefix(upgradePath, "http://") && !strings.HasPrefix(upgradePath, "https://") {
+		upgradePath = strings.TrimRight(config.ResolveConsole(), "/") + "/" + strings.TrimLeft(upgradePath, "/")
+	}
+	return fmt.Errorf("--mode %s needs Codag Pro for this workspace.\n\nOpen Billing:\n  %s\n\nThen retry:\n  codag wrap --mode %s -- <your log command>\n\nIf you only need the compact summary, omit --mode %s; default compact mode uses Free or Pro based on the workspace plan:\n  codag wrap -- <your log command>", mode, upgradePath, mode, mode)
 }
 
 func init() {
@@ -232,6 +243,10 @@ func runWrap(cmd *cobra.Command, args []string) error {
 
 	if apiErr != nil {
 		analytics.Capture("cli_wrap_failed", wrapEventProps(mode, hadChild, inToks, 0, time.Since(wrapStart), len(lines), apiErr))
+		var billingErr *api.BillingError
+		if errors.As(apiErr, &billingErr) && billingErr.Detail == "pro_required" {
+			return wrapProRequiredError(mode, billingErr.UpgradePath)
+		}
 		if errors.Is(apiErr, api.ErrUnauthenticated) {
 			switch mode {
 			case "capsule":
@@ -279,6 +294,7 @@ func wrapEventProps(mode string, hadChild bool, inToks, outToks int, dur time.Du
 	props := map[string]any{
 		"mode":         mode,
 		"input_kind":   "stdin",
+		"line_count":   lineCount,
 		"input_lines":  lineCount,
 		"input_tokens": inToks,
 		"duration_ms":  dur.Milliseconds(),

@@ -37,8 +37,9 @@ If codag MCP tools are available:
 - Use ` + "`wrap`" + ` for local files and provider CLIs without a named tool.
 - Use ` + "`compact`" + ` only for log text that is already in chat or returned by another
   tool and cannot be fetched from disk/provider CLI.
-- MCP log tools return deterministic compact summaries; they do not use the
-  authenticated capsule/parse inference endpoints.
+- MCP log tools return compact summaries. If the user is signed in, they follow
+  the workspace Free/Pro plan. If not signed in, compact falls back to hosted
+  Free deterministic compaction.
 
 ## CLI fallback patterns
 
@@ -58,11 +59,11 @@ If codag MCP tools are available:
 
 ## Output modes
 
-- ` + "`compact`" + `   Default. Plain-text deterministic compact summary with
-  severity, services, and representative evidence.
-  Best for pasting directly back into your reasoning.
-- ` + "`capsule`" + `   IncidentCapsule JSON. Use when you need structured fields.
-- ` + "`parse`" + `     Just the unique templates. Use when you want the patterns only.
+- ` + "`compact`" + `   Default. Plan-aware when signed in: Codag Free returns
+  deterministic compaction; Codag Pro returns the inference evidence-board path
+  with deterministic fallback. Anonymous compact uses hosted Free.
+- ` + "`capsule`" + `   IncidentCapsule JSON. Requires login and Codag Pro.
+- ` + "`parse`" + `     Just the unique templates. Requires login and Codag Pro.
 
 ## Useful flags
 
@@ -87,9 +88,10 @@ Use it to confirm compression worked.
 - Exit code 1 + ` + "`error: ...`" + ` on stderr if the API is unreachable or rejected
   the request. Pass ` + "`--server`" + ` to override the configured server URL,
   or run ` + "`codag auth login`" + ` if the server says you're not signed in.
-- If an MCP tool returns ` + "`CODAG_CREDITS_EXHAUSTED`" + ` or ` + "`CODAG_BILLING_REQUIRED`" + `,
-  tell the user to upgrade/manage billing, or run ` + "`codag disable`" + ` to remove
-  codag MCP tools from their agents.
+- If a tool returns ` + "`CODAG_PRO_REQUIRED`" + `, ` + "`CODAG_CREDITS_EXHAUSTED`" + `, or
+  ` + "`CODAG_BILLING_REQUIRED`" + `, tell the user to open Billing, upgrade/manage the
+  workspace plan, or run ` + "`codag disable`" + ` to remove codag MCP tools from
+  their agents.
 - The wrapped child's exit code is propagated, so wrapping a failing command
   still surfaces the failure.
 

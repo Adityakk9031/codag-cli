@@ -120,7 +120,7 @@ func stepProviders(opts Options) error {
 	fmt.Println("  Skip this unless you want Codag to fetch directly from SaaS APIs.")
 	fmt.Println(dim("  Local CLIs already use your existing vercel/kubectl/aws/gh/docker auth."))
 	if !confirm("  Configure provider API keys now?", false) {
-		fmt.Println(dim("  skipped — set later via `codag setup` or `codag config set <provider>.<key> <value>`"))
+		fmt.Println(dim("  skipped — set later via `codag setup` or `codag config set <provider>.<field> <value>` (e.g. datadog.api_key)"))
 		return nil
 	}
 	fmt.Println()
@@ -143,7 +143,7 @@ func stepProviders(opts Options) error {
 		// provider can hold Enter to fly past the rest.
 		choice := strings.ToLower(prompt("  Configure " + p.Name + "? [y/N/q]: "))
 		if choice == "q" || choice == "quit" {
-			fmt.Println(dim("  quit — set the rest later via `codag config set ...`"))
+			fmt.Println(dim("  quit — set the rest later via `codag config set <provider>.<field> <value>` (e.g. sentry.auth_token)"))
 			break
 		}
 		if choice != "y" && choice != "yes" {

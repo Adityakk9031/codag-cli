@@ -120,6 +120,7 @@ func (r *Runner) runOne(ctx context.Context, cfg *config.Config, s Source, opts 
 	batch := make([]string, 0, r.BatchSize)
 	batchN := 0
 	sample := make([]string, 0, r.SampleSize)
+	emitted := 0
 
 	flush := func() error {
 		if len(batch) == 0 {
@@ -158,6 +159,7 @@ func (r *Runner) runOne(ctx context.Context, cfg *config.Config, s Source, opts 
 		if opts.ScrubPII {
 			line = Scrub(line)
 		}
+		emitted++
 		if r.SampleSize > 0 && len(sample) < r.SampleSize {
 			sample = append(sample, line)
 		}
@@ -170,6 +172,11 @@ func (r *Runner) runOne(ctx context.Context, cfg *config.Config, s Source, opts 
 	}
 	if err := flush(); err != nil {
 		return err
+	}
+	if emitted == 0 {
+		noLinesErr := fmt.Errorf("no log lines emitted; run the source command by itself to confirm it has recent logs, or widen --since")
+		stats.Add(s.Name(), SourceStats{Duration: time.Since(t0), Err: noLinesErr})
+		return noLinesErr
 	}
 
 	// Persist the sample so the post-warm replay can compute the realized

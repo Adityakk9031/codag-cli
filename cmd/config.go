@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/codag-megalith/codag-cli/internal/config"
+	"github.com/codag-megalith/codag-cli/internal/setup"
 	"github.com/spf13/cobra"
 )
 
@@ -17,14 +18,22 @@ var configCmd = &cobra.Command{
 
 var configSetCmd = &cobra.Command{
 	Use:   "set <key> <value>",
-	Short: "Set a config value (server, telemetry, updates)",
-	Args:  cobra.ExactArgs(2),
-	RunE:  runConfigSet,
+	Short: "Set a config value (server, telemetry, updates, <provider>.<field>)",
+	Long: `Set a config value.
+
+Top-level keys: server, telemetry, updates.
+
+Provider credentials use a <provider>.<field> key, e.g.:
+  codag config set datadog.api_key <value>
+  codag config set sentry.auth_token <value>
+This is the non-interactive equivalent of the provider prompts in ` + "`codag setup`" + `.`,
+	Args: cobra.ExactArgs(2),
+	RunE: runConfigSet,
 }
 
 var configGetCmd = &cobra.Command{
 	Use:   "get <key>",
-	Short: "Print a config value (server, telemetry, updates)",
+	Short: "Print a config value (server, telemetry, updates, <provider>.<field>)",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runConfigGet,
 }
@@ -47,6 +56,18 @@ func runConfigSet(_ *cobra.Command, args []string) error {
 	c, err := config.Load()
 	if err != nil {
 		return err
+	}
+	// `<provider>.<field>` routes to per-provider credentials (datadog.api_key,
+	// sentry.auth_token, …) — the scriptable equivalent of `codag setup`.
+	if provider, field, ok := strings.Cut(key, "."); ok {
+		if err := setup.SetProviderField(c, provider, field, val); err != nil {
+			return err
+		}
+		if err := config.Save(c); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "saved %s -> %s\n", key, config.ConfigPath())
+		return nil
 	}
 	switch key {
 	case "server":
@@ -72,7 +93,7 @@ func runConfigSet(_ *cobra.Command, args []string) error {
 	case "api-key", "api_key":
 		return fmt.Errorf("api-key is no longer supported; sign in with `codag auth login`")
 	default:
-		return fmt.Errorf("unknown key %q (valid: server, telemetry, updates)", key)
+		return fmt.Errorf("unknown key %q (valid: server, telemetry, updates, or <provider>.<field> such as datadog.api_key)", key)
 	}
 	if err := config.Save(c); err != nil {
 		return err
@@ -86,6 +107,16 @@ func runConfigGet(_ *cobra.Command, args []string) error {
 	c, err := config.Load()
 	if err != nil {
 		return err
+	}
+	// `<provider>.<field>` reads per-provider credentials. Secret fields
+	// (api_key, auth_token, …) are masked; host/org print in full.
+	if provider, field, ok := strings.Cut(key, "."); ok {
+		v, err := setup.DescribeProviderField(c, provider, field)
+		if err != nil {
+			return err
+		}
+		fmt.Println(v)
+		return nil
 	}
 	switch key {
 	case "server":
@@ -105,7 +136,7 @@ func runConfigGet(_ *cobra.Command, args []string) error {
 	case "api-key", "api_key":
 		return fmt.Errorf("api-key is no longer supported; sign in with `codag auth login`")
 	default:
-		return fmt.Errorf("unknown key %q (valid: server, telemetry, updates)", key)
+		return fmt.Errorf("unknown key %q (valid: server, telemetry, updates, or <provider>.<field> such as datadog.api_key)", key)
 	}
 	return nil
 }
