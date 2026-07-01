@@ -60,10 +60,19 @@ If codag MCP tools are available:
 ## Output modes
 
 - ` + "`compact`" + `   Default. Plan-aware when signed in: Codag Free returns
-  deterministic compaction; Codag Pro returns the inference evidence-board path
+  deterministic compaction; Codag Pro returns the inference compact path
   with deterministic fallback. Anonymous compact uses hosted Free.
 - ` + "`capsule`" + `   IncidentCapsule JSON. Requires login and Codag Pro.
 - ` + "`parse`" + `     Just the unique templates. Requires login and Codag Pro.
+
+## How to read compact output
+
+- Treat compact output as compressed evidence, not a final diagnosis.
+- Use ` + "`refs=`" + ` and ` + "`ctx`" + ` line numbers to inspect raw evidence when needed.
+- Ranked pattern rows are suspects unless chronological ` + "`ctx`" + `/sequence evidence shows
+  an originating cause.
+- ` + "`ctx`" + ` rows are nearby chronological lines around selected patterns; they preserve
+  local context but do not claim every row is causal.
 
 ## Useful flags
 
