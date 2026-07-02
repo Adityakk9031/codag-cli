@@ -60,6 +60,9 @@ func detectLevel(msg, fallback string) string {
 		head = head[:200]
 	}
 	upper := strings.ToUpper(head)
+	if lvl, ok := detectRASLevel(upper); ok {
+		return lvl
+	}
 	switch {
 	case strings.Contains(upper, "FATAL"), strings.Contains(upper, "PANIC"):
 		return "fatal"
@@ -72,4 +75,26 @@ func detectLevel(msg, fallback string) string {
 		return "warn"
 	}
 	return fallback
+}
+
+func detectRASLevel(upper string) (string, bool) {
+	fields := strings.Fields(upper)
+	for i, field := range fields {
+		if strings.Trim(field, "[]:") != "RAS" {
+			continue
+		}
+		for j := i + 1; j < len(fields) && j <= i+4; j++ {
+			switch strings.Trim(fields[j], "[]:") {
+			case "FATAL", "CRITICAL":
+				return "fatal", true
+			case "ERROR", "ERR":
+				return "error", true
+			case "WARN", "WARNING":
+				return "warn", true
+			case "INFO", "NOTICE":
+				return "info", true
+			}
+		}
+	}
+	return "", false
 }

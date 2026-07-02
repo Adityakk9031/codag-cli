@@ -83,6 +83,18 @@ func TestReadNonEmptyLinesCapsInput(t *testing.T) {
 	}
 }
 
+func TestDetectLevelHonorsExplicitRASSeverity(t *testing.T) {
+	info := "- 1117838570 2005.06.03 R02-M1-N0-C:J12-U11 2005-06-03-15.42.50.363779 R02-M1-N0-C:J12-U11 RAS KERNEL INFO instruction cache parity error corrected"
+	if got := detectLevel(info, "info"); got != "info" {
+		t.Fatalf("BGL RAS INFO classified as %q, want info", got)
+	}
+
+	fatal := "- 1117840660 2005.06.03 R26-M0-NC-I:J18-U11 2005-06-03-16.17.40.190183 R26-M0-NC-I:J18-U11 RAS APP FATAL ciod: Error loading program"
+	if got := detectLevel(fatal, "info"); got != "fatal" {
+		t.Fatalf("BGL RAS FATAL classified as %q, want fatal", got)
+	}
+}
+
 func TestWrapAPIErrorBillingRequiredGivesAgentNextSteps(t *testing.T) {
 	t.Setenv("CODAG_CONSOLE", "https://console.example.test")
 	err := wrapAPIError(&api.BillingError{

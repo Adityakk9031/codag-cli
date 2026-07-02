@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/codag-megalith/codag-cli/internal/api"
 )
 
 func TestWrapNoInputErrorTeachesHappyPath(t *testing.T) {
@@ -68,6 +71,18 @@ func TestWrapHelpDistinguishesCompactAndCapsule(t *testing.T) {
 	}
 }
 
+func TestDetectLevelHonorsExplicitRASSeverity(t *testing.T) {
+	info := "- 1117838570 2005.06.03 R02-M1-N0-C:J12-U11 2005-06-03-15.42.50.363779 R02-M1-N0-C:J12-U11 RAS KERNEL INFO instruction cache parity error corrected"
+	if got := detectLevel(info, "info"); got != "info" {
+		t.Fatalf("BGL RAS INFO classified as %q, want info", got)
+	}
+
+	fatal := "- 1117840660 2005.06.03 R26-M0-NC-I:J18-U11 2005-06-03-16.17.40.190183 R26-M0-NC-I:J18-U11 RAS APP FATAL ciod: Error loading program"
+	if got := detectLevel(fatal, "info"); got != "fatal" {
+		t.Fatalf("BGL RAS FATAL classified as %q, want fatal", got)
+	}
+}
+
 func TestWrapEventPropsIncludesCanonicalLineCount(t *testing.T) {
 	props := wrapEventProps("compact", true, 100, 25, 50*time.Millisecond, 7, nil)
 	if props["line_count"] != 7 {
@@ -78,5 +93,23 @@ func TestWrapEventPropsIncludesCanonicalLineCount(t *testing.T) {
 	}
 	if props["input_kind"] != "child" {
 		t.Fatalf("input_kind = %v, want child", props["input_kind"])
+	}
+}
+
+func TestWriteSummaryDoesNotRoundFiniteCompressionToOneHundred(t *testing.T) {
+	var b bytes.Buffer
+	writeSummary(&b, "wrap/compact", 360140, 1835, api.Stats{ElapsedMS: 1700})
+	got := b.String()
+	for _, want := range []string{
+		"360140→1835 tok",
+		"99.5% reduction",
+		"in 1.7s",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("summary missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "100% reduction") {
+		t.Fatalf("summary rounded finite compression to 100%%: %q", got)
 	}
 }

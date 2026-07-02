@@ -77,6 +77,9 @@ func detectLevel(msg, fallback string) string {
 		head = head[:200]
 	}
 	upper := strings.ToUpper(head)
+	if lvl, ok := detectRASLevel(upper); ok {
+		return lvl
+	}
 	switch {
 	case strings.Contains(upper, "FATAL"), strings.Contains(upper, "PANIC"):
 		return "fatal"
@@ -89,6 +92,28 @@ func detectLevel(msg, fallback string) string {
 		return "warn"
 	}
 	return fallback
+}
+
+func detectRASLevel(upper string) (string, bool) {
+	fields := strings.Fields(upper)
+	for i, field := range fields {
+		if strings.Trim(field, "[]:") != "RAS" {
+			continue
+		}
+		for j := i + 1; j < len(fields) && j <= i+4; j++ {
+			switch strings.Trim(fields[j], "[]:") {
+			case "FATAL", "CRITICAL":
+				return "fatal", true
+			case "ERROR", "ERR":
+				return "error", true
+			case "WARN", "WARNING":
+				return "warn", true
+			case "INFO", "NOTICE":
+				return "info", true
+			}
+		}
+	}
+	return "", false
 }
 
 // estTokens is a rough chars/4 estimate (matches the server's heuristic).
@@ -113,12 +138,22 @@ func totalTokens(lines []string) int {
 // pipeline stats (llm/cache/unmatched) are still on `stats` for callers
 // that want them via --json, but they're noise for an interactive user.
 func writeSummary(w io.Writer, label string, in, out int, stats api.Stats) {
-	pct := 0
+	pct := "0%"
 	if in > 0 {
-		pct = 100 - (out*100)/in
+		reduction := 100.0 * float64(in-out) / float64(in)
+		if reduction < 0 {
+			reduction = 0
+		}
+		if reduction >= 99.95 && out > 0 {
+			pct = "99.9%"
+		} else if reduction >= 99.0 {
+			pct = fmt.Sprintf("%.1f%%", reduction)
+		} else {
+			pct = fmt.Sprintf("%.0f%%", reduction)
+		}
 	}
 	fmt.Fprintf(w,
-		"[codag] %d→%d tok (%d%% reduction) in %s\n",
+		"[codag] %d→%d tok (%s reduction) in %s\n",
 		in, out, pct, formatElapsed(stats.ElapsedMS),
 	)
 	_ = label // intentionally unused — see comment above
