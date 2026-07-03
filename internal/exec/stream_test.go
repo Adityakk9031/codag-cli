@@ -2,6 +2,7 @@ package exec_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -136,5 +137,53 @@ func TestStream_EmptyCommand(t *testing.T) {
 	_, err := exec.Stream(context.Background(), "", nil, 0)
 	if err == nil {
 		t.Fatalf("want error for empty command, got nil")
+	}
+}
+
+// TestCollect_GrandchildHoldingPipesDoesNotStall covers the WaitDelay
+// force-close: the wrapped shell exits (killed on timeout) but its
+// grandchild keeps the inherited stdout pipe open. Before WaitDelay was
+// set, Collect blocked until the grandchild exited — long past the
+// timeout it was given.
+func TestCollect_GrandchildHoldingPipesDoesNotStall(t *testing.T) {
+	start := time.Now()
+	lines, truncated, err := exec.Collect(context.Background(), "sh",
+		[]string{"-c", "echo line1; sleep 30"}, 0, 500*time.Millisecond)
+	elapsed := time.Since(start)
+
+	if elapsed > 10*time.Second {
+		t.Fatalf("Collect took %v; grandchild pipe stalled the return", elapsed)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want DeadlineExceeded", err)
+	}
+	if truncated {
+		t.Fatal("truncated = true; the line cap was not hit (this was a timeout)")
+	}
+	if len(lines) != 1 || lines[0] != "line1" {
+		t.Fatalf("lines = %v, want [line1]", lines)
+	}
+}
+
+// The line cap must be reported — a silently capped window reads as the
+// complete log.
+func TestCollect_ReportsLineCapTruncation(t *testing.T) {
+	lines, truncated, err := exec.Collect(context.Background(), "sh",
+		[]string{"-c", "i=0; while [ $i -lt 50 ]; do echo line$i; i=$((i+1)); done"}, 10, 30*time.Second)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if !truncated {
+		t.Fatal("truncated = false, want true (10-line cap on 50-line output)")
+	}
+	if len(lines) != 10 {
+		t.Fatalf("len(lines) = %d, want 10", len(lines))
+	}
+
+	// Under the cap → not truncated.
+	lines, truncated, err = exec.Collect(context.Background(), "sh",
+		[]string{"-c", "echo a; echo b"}, 10, 30*time.Second)
+	if err != nil || truncated || len(lines) != 2 {
+		t.Fatalf("under-cap run: lines=%v truncated=%v err=%v", lines, truncated, err)
 	}
 }

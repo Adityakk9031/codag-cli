@@ -196,6 +196,28 @@ func TestCaptureToolCallNoPanicWhenTelemetryDisabled(t *testing.T) {
 	captureToolCall("tail_vercel", time.Now(), api.ErrUnauthenticated)
 }
 
+func TestCompactRawTextPassesTinyInputThroughWithoutAPI(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		t.Fatalf("tiny compact should not call API; got %s", r.URL.Path)
+	}))
+	defer srv.Close()
+	t.Setenv("CODAG_SERVER", srv.URL)
+
+	raw := "error 42\nINFO recovered\n"
+	got, err := compactRawText(context.Background(), raw, "info", "api", "", "pasted")
+	if err != nil {
+		t.Fatalf("compactRawText: %v", err)
+	}
+	if got != strings.TrimRight(raw, "\n") {
+		t.Fatalf("tiny passthrough = %q, want raw", got)
+	}
+	if calls != 0 {
+		t.Fatalf("api calls = %d, want 0", calls)
+	}
+}
+
 func TestCompactRawTextUsesPlanAwareCompactWithAnonymousFallback(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
@@ -232,7 +254,8 @@ func TestCompactRawTextUsesPlanAwareCompactWithAnonymousFallback(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("CODAG_SERVER", srv.URL)
 
-	got, err := compactRawText("error 42\n", "info", "api", "", "railway")
+	raw := strings.Repeat("error 42 database connection timeout active=20 waiting=30 service=api tenant=acme route=/api/orders request_id=abcdef\n", 12)
+	got, err := compactRawText(context.Background(), raw, "info", "api", "", "railway")
 	if err != nil {
 		t.Fatalf("compactRawText: %v", err)
 	}
@@ -241,5 +264,34 @@ func TestCompactRawTextUsesPlanAwareCompactWithAnonymousFallback(t *testing.T) {
 	}
 	if freeCalls != 1 {
 		t.Fatalf("freeCalls = %d, want 1", freeCalls)
+	}
+}
+
+// A failing fetch command must be visible in the tool result — otherwise
+// the agent reads a compact summary from a command that itself errored
+// and treats the fetch as healthy.
+func TestRunChildAndCompactAppendsExitStatusNote(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	got, err := runChildAndCompact(context.Background(), "sh",
+		[]string{"-c", "echo boom; exit 7"}, "info", "", "")
+	if err != nil {
+		t.Fatalf("runChildAndCompact: %v", err)
+	}
+	if !strings.HasPrefix(got, "boom") {
+		t.Fatalf("result = %q, want the passthrough output first", got)
+	}
+	if !strings.Contains(got, "[codag] note: wrapped command exited with status 7") {
+		t.Fatalf("result = %q, want an exit-status note", got)
+	}
+}
+
+func TestWithNotes(t *testing.T) {
+	if got := withNotes("summary", nil); got != "summary" {
+		t.Fatalf("no notes = %q", got)
+	}
+	got := withNotes("summary\n", []string{"first", "second"})
+	want := "summary\n[codag] note: first\n[codag] note: second"
+	if got != want {
+		t.Fatalf("withNotes = %q, want %q", got, want)
 	}
 }

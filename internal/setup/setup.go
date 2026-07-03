@@ -2,27 +2,14 @@ package setup
 
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
-	"time"
-
-	"github.com/codag-megalith/codag-cli/internal/api"
-	"github.com/codag-megalith/codag-cli/internal/config"
-	"github.com/codag-megalith/codag-cli/internal/onboard"
-	// Register every source via package init().
-	_ "github.com/codag-megalith/codag-cli/internal/onboard/sources"
 )
 
 type Options struct {
-	PrintOnly     bool
-	SkipAuth      bool
-	SkipAgents    bool
-	SkipProviders bool
-	SkipWarm      bool
+	PrintOnly  bool
+	SkipAgents bool
 }
 
 // Run is the entry point invoked by `codag setup`.
@@ -103,145 +90,6 @@ func stepAgents(opts Options) error {
 	return nil
 }
 
-// stepProviders: optional per-provider API-key prompts.
-//
-// UX: previously this was all-or-nothing — one y/n gate, then iterate
-// every provider's prompts in sequence. Users who only wanted to
-// configure one provider had to press Enter through every other one.
-//
-// Now: a single outer y/n gates the step, then each provider gets its
-// own [y/N/q] prompt. `y` enters the provider's fields, `N` (default)
-// skips it, `q` quits the whole step. Re-running setup is also fine —
-// already-set fields show their masked value as a hint and Enter keeps
-// the existing value.
-func stepProviders(opts Options) error {
-	fmt.Println()
-	fmt.Println(bold("[2/3] provider auth (optional)"))
-	fmt.Println("  Skip this unless you want Codag to fetch directly from SaaS APIs.")
-	fmt.Println(dim("  Local CLIs already use your existing vercel/kubectl/aws/gh/docker auth."))
-	if !confirm("  Configure provider API keys now?", false) {
-		fmt.Println(dim("  skipped — set later via `codag setup` or `codag config set <provider>.<field> <value>` (e.g. datadog.api_key)"))
-		return nil
-	}
-	fmt.Println()
-	fmt.Println("  Provider APIs that need keys:")
-	for _, p := range cloudProviders {
-		fmt.Printf("    %-22s %s\n", p.Name, dim(p.AuthHint))
-	}
-	fmt.Println()
-	cfg, _ := config.Load()
-	if cfg == nil {
-		cfg = &config.Config{}
-	}
-	if cfg.Providers == nil {
-		cfg.Providers = map[string]config.ProviderAuth{}
-	}
-	for _, p := range cloudProviders {
-		fmt.Println()
-		// Per-provider gate: y enters fields, N skips, q quits the step.
-		// Default is N so a user who started step 3 to set up just one
-		// provider can hold Enter to fly past the rest.
-		choice := strings.ToLower(prompt("  Configure " + p.Name + "? [y/N/q]: "))
-		if choice == "q" || choice == "quit" {
-			fmt.Println(dim("  quit — set the rest later via `codag config set <provider>.<field> <value>` (e.g. sentry.auth_token)"))
-			break
-		}
-		if choice != "y" && choice != "yes" {
-			continue
-		}
-		fmt.Println(dim("  -- " + p.Name + " --"))
-		entry := cfg.Providers[p.Key]
-		dirty := false
-		for _, f := range p.Fields {
-			cur := getField(entry, f.Field)
-			label := "  " + f.Label
-			if cur != "" {
-				label += " (" + maskKey(cur) + ", press Enter to keep)"
-			}
-			label += ": "
-			val := prompt(label)
-			if val == "" {
-				continue
-			}
-			setField(&entry, f.Field, val)
-			dirty = true
-		}
-		if dirty {
-			cfg.Providers[p.Key] = entry
-			fmt.Println(green("    ✓ " + p.Name + " saved"))
-		}
-	}
-	if opts.PrintOnly {
-		fmt.Println(dim("  [dry-run] would save provider auth (no disk write)"))
-		return nil
-	}
-	return config.Save(cfg)
-}
-
-// stepWarm: optional bulk pre-warm of the org's template_cache from the
-// user's own historical logs. Auto-detects which sources are reachable
-// (binary on PATH, creds in cfg.Providers, or local files). Defaults to a
-// conservative 24h window with a 50k line/source cap so the auto-warm
-// during initial setup stays cheap; the standalone `codag onboard`
-// command keeps the wider 7d × 250k defaults.
-func stepWarm(opts Options) error {
-	fmt.Println()
-	fmt.Println(bold("[3/3] pre-warm template cache (optional)"))
-	cfg, _ := config.Load()
-	if cfg == nil || (cfg.AccessToken == "" && cfg.RefreshToken == "") {
-		fmt.Println(dim("  skipped — cache pre-warm requires an account."))
-		fmt.Println(dim("  Run `codag auth login`, then `codag onboard` when ready."))
-		return nil
-	}
-	fmt.Println("  Optional. This scans configured sources and sends recent scrubbed logs")
-	fmt.Println("  to your Codag server so future grouping starts warmer.")
-	if !confirm("  Scan and pre-warm now?", false) {
-		fmt.Println(dim("  skipped — run `codag onboard` later when ready."))
-		return nil
-	}
-	all := onboard.All()
-	available := make([]onboard.Source, 0, len(all))
-	for _, s := range all {
-		if ok, _ := s.Detect(cfg); ok {
-			available = append(available, s)
-		}
-	}
-	if len(available) == 0 {
-		fmt.Println(dim("  No reachable sources detected — skipping."))
-		fmt.Println(dim("  Run `codag onboard --files <path>` later to warm from local logs,"))
-		fmt.Println(dim("  or revisit after configuring vercel/aws/datadog/etc."))
-		return nil
-	}
-	warmOpts := onboard.FetchOpts{
-		Since:    24 * time.Hour,
-		MaxLines: 50_000,
-		ScrubPII: true,
-	}
-	plans := onboard.PlanFor(available, cfg, warmOpts)
-	fmt.Print(onboard.FormatPlan(plans))
-	fmt.Println(dim("  This sends recent log lines to your codag server with PII scrub ON"))
-	fmt.Println(dim("  (emails, IPv4 addresses, long hex tokens, and bearer tokens)."))
-	if !confirm("  Continue with pre-warm?", false) {
-		fmt.Println(dim("  Skipped — run `codag onboard` later when ready."))
-		return nil
-	}
-	if opts.PrintOnly {
-		fmt.Println(dim("  [dry-run] would POST batches to /v1/onboard/warm"))
-		return nil
-	}
-	client := api.New(config.ResolveServer(""))
-	runner := onboard.NewRunner(client)
-	runner.OnBatch = func(source string, batch int, resp *api.WarmResponse) {
-		fmt.Fprintf(os.Stderr, "  %-12s batch %3d: +%4d templates\n",
-			source, batch, resp.TemplatesAdded)
-	}
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
-	stats, err := runner.Run(ctx, cfg, available, warmOpts)
-	fmt.Print(stats.Report())
-	return err
-}
-
 // ---- small helpers ----
 
 var stdinReader = bufio.NewReader(os.Stdin)
@@ -274,8 +122,28 @@ func maskKey(k string) string {
 	return k[:4] + "…" + k[len(k)-4:]
 }
 
-func bold(s string) string   { return "\x1b[1m" + s + "\x1b[0m" }
-func dim(s string) string    { return "\x1b[2m" + s + "\x1b[0m" }
-func green(s string) string  { return "\x1b[32m" + s + "\x1b[0m" }
-func yellow(s string) string { return "\x1b[33m" + s + "\x1b[0m" }
-func red(s string) string    { return "\x1b[31m" + s + "\x1b[0m" }
+// colorsEnabled gates all ANSI styling: piping `codag setup | tee`, CI
+// logs, and NO_COLOR (https://no-color.org) all get plain text.
+var colorsEnabled = shouldColor(os.Getenv("NO_COLOR"), stdoutIsTerminal())
+
+func shouldColor(noColorEnv string, stdoutIsTTY bool) bool {
+	return noColorEnv == "" && stdoutIsTTY
+}
+
+func stdoutIsTerminal() bool {
+	stat, err := os.Stdout.Stat()
+	return err == nil && (stat.Mode()&os.ModeCharDevice) != 0
+}
+
+func style(code, s string) string {
+	if !colorsEnabled {
+		return s
+	}
+	return "\x1b[" + code + "m" + s + "\x1b[0m"
+}
+
+func bold(s string) string   { return style("1", s) }
+func dim(s string) string    { return style("2", s) }
+func green(s string) string  { return style("32", s) }
+func yellow(s string) string { return style("33", s) }
+func red(s string) string    { return style("31", s) }

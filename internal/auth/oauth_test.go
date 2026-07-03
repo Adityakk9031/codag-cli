@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -132,7 +133,7 @@ func TestEndToEnd_DeviceFlowAndAutoRefresh(t *testing.T) {
 	//    - force-refresh → save AT-refreshed
 	//    - retry → succeed
 	c := api.New(srv.URL)
-	resp, err := c.Compact(api.CapsuleRequest{
+	resp, err := c.Compact(context.Background(), api.CapsuleRequest{
 		Lines: []api.LineRecord{{LineID: 0, Message: "x", Level: "error"}},
 	})
 	if err != nil {

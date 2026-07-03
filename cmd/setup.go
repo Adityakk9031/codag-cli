@@ -26,20 +26,13 @@ Flags:
   --skip-agents    Skip MCP-server registration with agents.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		printOnly, _ := cmd.Flags().GetBool("print-only")
-		skipAuth, _ := cmd.Flags().GetBool("skip-auth")
 		skipAgents, _ := cmd.Flags().GetBool("skip-agents")
-		skipProviders, _ := cmd.Flags().GetBool("skip-providers")
-		skipWarm, _ := cmd.Flags().GetBool("skip-warm")
 		err := setup.Run(setup.Options{
-			PrintOnly:     printOnly,
-			SkipAuth:      skipAuth,
-			SkipAgents:    skipAgents,
-			SkipProviders: skipProviders,
-			SkipWarm:      skipWarm,
+			PrintOnly:  printOnly,
+			SkipAgents: skipAgents,
 		})
 		props := map[string]any{
 			"print_only":  printOnly,
-			"skip_auth":   skipAuth,
 			"skip_agents": skipAgents,
 		}
 		if err != nil {
@@ -57,8 +50,4 @@ func init() {
 	setupCmd.Flags().Bool("skip-auth", false, "Deprecated no-op; setup does not sign in")
 	_ = setupCmd.Flags().MarkHidden("skip-auth")
 	setupCmd.Flags().Bool("skip-agents", false, "Skip MCP-server agent registration")
-	setupCmd.Flags().Bool("skip-providers", false, "Skip per-provider API-key prompts")
-	_ = setupCmd.Flags().MarkHidden("skip-providers")
-	setupCmd.Flags().Bool("skip-warm", false, "Skip historical-logs pre-warm step")
-	_ = setupCmd.Flags().MarkHidden("skip-warm")
 }

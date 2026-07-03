@@ -2,6 +2,8 @@ package auth
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -65,13 +67,16 @@ func EnsureFreshToken() (string, error) {
 	if cfg.ExpiresAt == 0 || cfg.ExpiresAt-30 > now {
 		return cfg.AccessToken, nil
 	}
-	return forceRefresh(cfg.RefreshToken)
+	return forceRefresh(cfg.RefreshToken, "")
 }
 
 // ForceRefresh ignores the cached token and demands a fresh one. Used
 // by api.Client when the server returns 401 for a token that *was*
 // non-expired locally (e.g. clock skew, or server-side revocation).
-func ForceRefresh() (string, error) {
+// rejected is the bearer the server just refused — a recently-cached
+// token is only reused when it differs from it, otherwise the retry
+// would re-send the exact token that 401'd.
+func ForceRefresh(rejected string) (string, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return "", err
@@ -79,15 +84,16 @@ func ForceRefresh() (string, error) {
 	if cfg == nil || cfg.RefreshToken == "" {
 		return "", ErrNoRefresh
 	}
-	return forceRefresh(cfg.RefreshToken)
+	return forceRefresh(cfg.RefreshToken, rejected)
 }
 
-func forceRefresh(refreshTok string) (string, error) {
+func forceRefresh(refreshTok, rejected string) (string, error) {
 	r := globalRefresher
 	r.mu.Lock()
 	// If a refresh just completed (within 5s), reuse its result rather
-	// than firing another one.
-	if r.lastTok != "" && time.Since(r.lastTime) < 5*time.Second && r.lastErr == nil {
+	// than firing another one — unless that result is the very token the
+	// server just rejected.
+	if r.lastTok != "" && r.lastTok != rejected && time.Since(r.lastTime) < 5*time.Second && r.lastErr == nil {
 		tok := r.lastTok
 		r.mu.Unlock()
 		return tok, nil
@@ -129,14 +135,11 @@ func forceRefresh(refreshTok string) (string, error) {
 	}
 
 	if err := SaveTokens(tr); err != nil {
-		// Tokens are valid but we couldn't persist — return the new
-		// token to the caller anyway, but log the persistence failure
-		// so future processes can re-login.
-		r.mu.Lock()
-		r.lastErr = err
-		r.lastTok = tr.AccessToken
-		r.mu.Unlock()
-		return tr.AccessToken, nil
+		// The refresh itself succeeded — the token works for this process
+		// and for any waiters, so don't record it as a refresh failure
+		// (that would fail N-1 concurrent callers over a disk hiccup).
+		// Warn so the user knows future invocations may need to re-login.
+		fmt.Fprintf(os.Stderr, "warning: could not persist refreshed codag token: %v\n", err)
 	}
 	r.mu.Lock()
 	r.lastErr = nil

@@ -3,6 +3,7 @@ package update
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -24,6 +25,52 @@ func TestCompareVersions(t *testing.T) {
 		if got := CompareVersions(tt.a, tt.b); got != tt.want {
 			t.Fatalf("CompareVersions(%q, %q) = %d, want %d", tt.a, tt.b, got, tt.want)
 		}
+	}
+}
+
+func TestCheckRateLimitedError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", "1782793634")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+	}))
+	defer srv.Close()
+
+	checker := New(time.Second)
+	checker.ReleaseURL = srv.URL
+
+	_, err := checker.Check("0.1.5")
+	if err == nil {
+		t.Fatal("expected error on rate limit")
+	}
+	if !strings.Contains(err.Error(), "rate limit exceeded") {
+		t.Fatalf("error = %q, want rate-limit message", err)
+	}
+	if !strings.Contains(err.Error(), "GITHUB_TOKEN") {
+		t.Fatalf("error = %q, want GITHUB_TOKEN hint", err)
+	}
+}
+
+func TestCheckPlainForbiddenError(t *testing.T) {
+	// A 403 without the rate-limit signal should not claim rate limiting.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	checker := New(time.Second)
+	checker.ReleaseURL = srv.URL
+
+	_, err := checker.Check("0.1.5")
+	if err == nil {
+		t.Fatal("expected error on 403")
+	}
+	if strings.Contains(err.Error(), "rate limit") {
+		t.Fatalf("error = %q, should not mention rate limit without the header", err)
+	}
+	if !strings.Contains(err.Error(), "403") {
+		t.Fatalf("error = %q, want status code", err)
 	}
 }
 

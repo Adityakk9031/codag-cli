@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -34,7 +35,7 @@ func TestClientMapsPaymentRequiredToBillingError(t *testing.T) {
 	defer srv.Close()
 
 	c := api.New(srv.URL)
-	_, err := c.Compact(api.CapsuleRequest{
+	_, err := c.Compact(context.Background(), api.CapsuleRequest{
 		Lines: []api.LineRecord{{LineID: 0, Message: "x"}},
 	})
 	if !errors.Is(err, api.ErrBillingRequired) {
@@ -69,7 +70,7 @@ func TestClientMapsOverload429ToRateLimitError(t *testing.T) {
 	defer srv.Close()
 
 	c := api.New(srv.URL)
-	_, err := c.Compact(api.CapsuleRequest{
+	_, err := c.Compact(context.Background(), api.CapsuleRequest{
 		Lines: []api.LineRecord{{LineID: 0, Message: "x"}},
 	})
 	if !errors.Is(err, api.ErrOverloaded) {
@@ -103,7 +104,7 @@ func TestClientKeepsWarmQuota429AsQuotaExceeded(t *testing.T) {
 	defer srv.Close()
 
 	c := api.New(srv.URL)
-	_, err := c.WarmCache(api.WarmRequest{Lines: []string{"x"}, Source: "test"})
+	_, err := c.WarmCache(context.Background(), api.WarmRequest{Lines: []string{"x"}, Source: "test"})
 	if !errors.Is(err, api.ErrQuotaExceeded) {
 		t.Fatalf("error = %v, want ErrQuotaExceeded", err)
 	}
@@ -124,7 +125,7 @@ func TestLocalServerConnectionErrorSuggestsHostedAPI(t *testing.T) {
 	c := api.New("http://127.0.0.1:8765")
 	c.HTTP = &http.Client{Transport: failingTransport{}}
 
-	_, err := c.AnonymousToken()
+	_, err := c.AnonymousToken(context.Background())
 	if err == nil {
 		t.Fatal("AnonymousToken error = nil")
 	}
@@ -146,7 +147,7 @@ func TestNonLocalServerConnectionErrorMentionsCodagServerEnv(t *testing.T) {
 	c := api.New("https://staging.example.test")
 	c.HTTP = &http.Client{Transport: failingTransport{}}
 
-	_, err := c.AnonymousToken()
+	_, err := c.AnonymousToken(context.Background())
 	if err == nil {
 		t.Fatal("AnonymousToken error = nil")
 	}
@@ -190,7 +191,7 @@ func TestCompactFallsBackToFreeAnonymousPath(t *testing.T) {
 	defer srv.Close()
 
 	c := api.New(srv.URL)
-	resp, err := c.Compact(api.CapsuleRequest{
+	resp, err := c.Compact(context.Background(), api.CapsuleRequest{
 		Lines: []api.LineRecord{{LineID: 0, Message: "error 42"}},
 	})
 	if err != nil {
@@ -203,7 +204,7 @@ func TestCompactFallsBackToFreeAnonymousPath(t *testing.T) {
 		t.Fatalf("tokenMints=%d freeCalls=%d, want 1/1", tokenMints, freeCalls)
 	}
 
-	resp, err = c.Compact(api.CapsuleRequest{
+	resp, err = c.Compact(context.Background(), api.CapsuleRequest{
 		Lines: []api.LineRecord{{LineID: 0, Message: "error 43"}},
 	})
 	if err != nil {
@@ -218,6 +219,43 @@ func TestCompactFallsBackToFreeAnonymousPath(t *testing.T) {
 	}
 	if cfg.AnonymousToken != "cda_test-token" {
 		t.Fatalf("AnonymousToken = %q", cfg.AnonymousToken)
+	}
+}
+
+func TestClientHonorsContextCancellation(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := config.Save(&config.Config{
+		AccessToken: "AT-test",
+		ExpiresAt:   time.Now().Add(time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	// Handler blocks until released — simulates a slow compaction. Released
+	// via defer (LIFO: before srv.Close) so Close never waits on it.
+	unblock := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-unblock
+	}))
+	defer srv.Close()
+	defer close(unblock)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	c := api.New(srv.URL)
+	start := time.Now()
+	_, err := c.Compact(ctx, api.CapsuleRequest{
+		Lines: []api.LineRecord{{LineID: 0, Message: "x"}},
+	})
+	if err == nil {
+		t.Fatal("Compact with expired ctx = nil error")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want context.DeadlineExceeded in chain", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("Compact returned after %v; ctx cancellation not honored", elapsed)
 	}
 }
 
@@ -245,7 +283,7 @@ func TestFreeCompactSendsRetentionOptOutHeader(t *testing.T) {
 	defer srv.Close()
 
 	c := api.New(srv.URL)
-	if _, err := c.FreeCompact(api.CapsuleRequest{
+	if _, err := c.FreeCompact(context.Background(), api.CapsuleRequest{
 		Lines: []api.LineRecord{{LineID: 0, Message: "error"}},
 	}); err != nil {
 		t.Fatalf("FreeCompact: %v", err)

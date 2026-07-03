@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -180,30 +181,30 @@ type AnonymousTokenResponse struct {
 }
 
 // Parse calls POST /v1/parse.
-func (c *Client) Parse(lines []string) (*ParseResponse, error) {
+func (c *Client) Parse(ctx context.Context, lines []string) (*ParseResponse, error) {
 	var out ParseResponse
 	body := map[string]interface{}{"lines": lines}
-	if err := c.do("POST", "/v1/parse", body, &out); err != nil {
+	if err := c.do(ctx, "POST", "/v1/parse", body, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
 // Capsule calls POST /v1/capsule.
-func (c *Client) Capsule(req CapsuleRequest) (*CapsuleResponse, error) {
+func (c *Client) Capsule(ctx context.Context, req CapsuleRequest) (*CapsuleResponse, error) {
 	var out CapsuleResponse
-	if err := c.do("POST", "/v1/capsule", req, &out); err != nil {
+	if err := c.do(ctx, "POST", "/v1/capsule", req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
 // Compact calls POST /v1/compact.
-func (c *Client) Compact(req CapsuleRequest) (*CompactResponse, error) {
+func (c *Client) Compact(ctx context.Context, req CapsuleRequest) (*CompactResponse, error) {
 	var out CompactResponse
-	if err := c.do("POST", "/v1/compact", req, &out); err != nil {
+	if err := c.do(ctx, "POST", "/v1/compact", req, &out); err != nil {
 		if errors.Is(err, ErrUnauthenticated) {
-			return c.FreeCompact(req)
+			return c.FreeCompact(ctx, req)
 		}
 		return nil, err
 	}
@@ -211,20 +212,20 @@ func (c *Client) Compact(req CapsuleRequest) (*CompactResponse, error) {
 }
 
 // FreeCompact calls POST /v1/free/compact with a persisted anonymous token.
-func (c *Client) FreeCompact(req CapsuleRequest) (*CompactResponse, error) {
-	token, err := c.ensureAnonymousToken()
+func (c *Client) FreeCompact(ctx context.Context, req CapsuleRequest) (*CompactResponse, error) {
+	token, err := c.ensureAnonymousToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out CompactResponse
-	err = c.doStaticBearer("POST", "/v1/free/compact", req, &out, token)
+	err = c.doStaticBearer(ctx, "POST", "/v1/free/compact", req, &out, token)
 	if httpErr := (&HTTPError{}); errors.As(err, &httpErr) && httpErr.Status == http.StatusUnauthorized {
 		_ = clearAnonymousToken()
-		token, err = c.ensureAnonymousToken()
+		token, err = c.ensureAnonymousToken(ctx)
 		if err != nil {
 			return nil, err
 		}
-		err = c.doStaticBearer("POST", "/v1/free/compact", req, &out, token)
+		err = c.doStaticBearer(ctx, "POST", "/v1/free/compact", req, &out, token)
 	}
 	if err != nil {
 		return nil, err
@@ -232,18 +233,18 @@ func (c *Client) FreeCompact(req CapsuleRequest) (*CompactResponse, error) {
 	return &out, nil
 }
 
-func (c *Client) AnonymousToken() (*AnonymousTokenResponse, error) {
+func (c *Client) AnonymousToken(ctx context.Context) (*AnonymousTokenResponse, error) {
 	var out AnonymousTokenResponse
-	if err := c.do("POST", "/v1/anonymous/token", nil, &out); err != nil {
+	if err := c.do(ctx, "POST", "/v1/anonymous/token", nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
 // Health calls GET /health.
-func (c *Client) Health() (map[string]interface{}, error) {
+func (c *Client) Health(ctx context.Context) (map[string]interface{}, error) {
 	out := map[string]interface{}{}
-	if err := c.do("GET", "/health", nil, &out); err != nil {
+	if err := c.do(ctx, "GET", "/health", nil, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -267,15 +268,18 @@ type WarmResponse struct {
 
 // WarmCache calls POST /v1/onboard/warm. Used by `codag onboard` to bulk
 // pre-populate the org's template_cache from historical user logs.
-func (c *Client) WarmCache(req WarmRequest) (*WarmResponse, error) {
+func (c *Client) WarmCache(ctx context.Context, req WarmRequest) (*WarmResponse, error) {
 	var out WarmResponse
-	if err := c.do("POST", "/v1/onboard/warm", req, &out); err != nil {
+	if err := c.do(ctx, "POST", "/v1/onboard/warm", req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func (c *Client) do(method, path string, body any, out any) error {
+func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if c.BaseURL == "" {
 		return fmt.Errorf("server URL not configured (use --server, CODAG_SERVER, or `codag config set server <url>`)")
 	}
@@ -307,7 +311,7 @@ func (c *Client) do(method, path string, body any, out any) error {
 		if raw != nil {
 			reader = bytes.NewReader(raw)
 		}
-		req, err := http.NewRequest(method, c.BaseURL+path, reader)
+		req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
 		if err != nil {
 			return nil, nil, fmt.Errorf("new request: %w", err)
 		}
@@ -340,7 +344,7 @@ func (c *Client) do(method, path string, body any, out any) error {
 	// 401 → try a single forced refresh + retry. Skip if we never had a
 	// token (no refresh credential).
 	if resp.StatusCode == http.StatusUnauthorized && bearer != "" {
-		newTok, refreshErr := auth.ForceRefresh()
+		newTok, refreshErr := auth.ForceRefresh(bearer)
 		if refreshErr != nil {
 			return ErrUnauthenticated
 		}
@@ -375,7 +379,7 @@ func (c *Client) do(method, path string, body any, out any) error {
 	return nil
 }
 
-func (c *Client) ensureAnonymousToken() (string, error) {
+func (c *Client) ensureAnonymousToken(ctx context.Context) (string, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return "", err
@@ -383,7 +387,7 @@ func (c *Client) ensureAnonymousToken() (string, error) {
 	if cfg != nil && cfg.AnonymousToken != "" {
 		return cfg.AnonymousToken, nil
 	}
-	resp, err := c.AnonymousToken()
+	resp, err := c.AnonymousToken(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -409,7 +413,10 @@ func clearAnonymousToken() error {
 	return config.Save(cfg)
 }
 
-func (c *Client) doStaticBearer(method, path string, body any, out any, bearer string) error {
+func (c *Client) doStaticBearer(ctx context.Context, method, path string, body any, out any, bearer string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if c.BaseURL == "" {
 		return fmt.Errorf("server URL not configured (use --server, CODAG_SERVER, or `codag config set server <url>`)")
 	}
@@ -425,7 +432,7 @@ func (c *Client) doStaticBearer(method, path string, body any, out any, bearer s
 	if raw != nil {
 		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, c.BaseURL+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
 	if err != nil {
 		return fmt.Errorf("new request: %w", err)
 	}
@@ -452,14 +459,15 @@ func (c *Client) doStaticBearer(method, path string, body any, out any, bearer s
 
 func transportError(baseURL string, err error) error {
 	baseURL = strings.TrimRight(baseURL, "/")
-	msg := fmt.Sprintf("cannot reach Codag server at %s: %v", baseURL, err)
+	// Wrap (%w) rather than stringify so context.Canceled/DeadlineExceeded
+	// stay detectable via errors.Is after a cancelled request.
+	hint := ""
 	if isLocalServer(baseURL) {
-		return fmt.Errorf("%s\nThis CLI is pointed at a local development server. Run `codag config set server %s` to use hosted Codag, or start your local server.", msg, config.DefaultServer)
+		hint = fmt.Sprintf("\nThis CLI is pointed at a local development server. Run `codag config set server %s` to use hosted Codag, or start your local server.", config.DefaultServer)
+	} else if os.Getenv("CODAG_SERVER") != "" {
+		hint = fmt.Sprintf("\nCODAG_SERVER is set; unset it or point it at %s.", config.DefaultServer)
 	}
-	if os.Getenv("CODAG_SERVER") != "" {
-		return fmt.Errorf("%s\nCODAG_SERVER is set; unset it or point it at %s.", msg, config.DefaultServer)
-	}
-	return fmt.Errorf("%s", msg)
+	return fmt.Errorf("cannot reach Codag server at %s: %w%s", baseURL, err, hint)
 }
 
 func isLocalServer(baseURL string) bool {

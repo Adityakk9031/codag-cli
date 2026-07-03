@@ -140,7 +140,7 @@ Args:
 		}, []string{"text"}),
 		Annotations: longRunningAnnotations("compact"),
 		Handler: func(ctx ToolCtx, args map[string]any) (string, error) {
-			return compactRawText(strArg(args, "text"), strArg(args, "level"), strArg(args, "service"), "", strArg(args, "source"))
+			return compactRawText(ctx.Context, strArg(args, "text"), strArg(args, "level"), strArg(args, "service"), "", strArg(args, "source"))
 		},
 	})
 
@@ -155,7 +155,7 @@ Args:
 		},
 		Handler: func(ctx ToolCtx, args map[string]any) (string, error) {
 			c := api.New(config.ResolveServer(""))
-			h, err := c.Health()
+			h, err := c.Health(ctx.Context)
 			if err != nil {
 				return "", err
 			}

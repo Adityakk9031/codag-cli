@@ -109,24 +109,34 @@ func (c ToolCtx) Progress(progress float64, total float64, message string) {
 
 // Server holds the tool registry and dispatch logic.
 type Server struct {
-	mu    sync.Mutex
-	tools map[string]Tool
-	out   *json.Encoder
-	in    *bufio.Reader
-	log   io.Writer
+	mu      sync.Mutex
+	tools   map[string]Tool
+	out     *json.Encoder
+	in      *bufio.Reader
+	log     io.Writer
+	version string // CLI build version, reported in the initialize handshake
 	// inFlight tracks active tool calls by request ID so we can cancel
 	// them when the client sends notifications/cancelled.
 	inFlight map[string]context.CancelFunc
 }
 
 // NewServer wires stdin/stdout. Diagnostics go to stderr — never stdout,
-// which is reserved for JSON-RPC frames.
-func NewServer() *Server {
+// which is reserved for JSON-RPC frames. version is the CLI build version
+// (passed in because internal/mcp cannot import cmd).
+func NewServer(version string) *Server {
+	return newServerIO(version, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func newServerIO(version string, in io.Reader, out io.Writer, log io.Writer) *Server {
+	if version == "" {
+		version = "dev"
+	}
 	return &Server{
 		tools:    map[string]Tool{},
-		out:      json.NewEncoder(os.Stdout),
-		in:       bufio.NewReaderSize(os.Stdin, 1024*1024), // 1MB — large `text` args fit
-		log:      os.Stderr,
+		out:      json.NewEncoder(out),
+		in:       bufio.NewReaderSize(in, 1024*1024), // 1MB — large `text` args fit
+		log:      log,
+		version:  version,
 		inFlight: map[string]context.CancelFunc{},
 	}
 }
@@ -175,8 +185,18 @@ func (s *Server) Serve() error {
 func (s *Server) dispatch(req jrpcRequest) {
 	switch req.Method {
 	case "initialize":
+		// Per MCP spec: echo the client's requested protocol version when
+		// we support it, otherwise respond with the latest we do support.
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		negotiated := ProtocolVersion
+		if p.ProtocolVersion == ProtocolVersion {
+			negotiated = p.ProtocolVersion
+		}
 		s.writeResult(req.ID, map[string]interface{}{
-			"protocolVersion": ProtocolVersion,
+			"protocolVersion": negotiated,
 			"capabilities": map[string]interface{}{
 				"tools": map[string]interface{}{
 					"listChanged": false,
@@ -184,7 +204,7 @@ func (s *Server) dispatch(req jrpcRequest) {
 			},
 			"serverInfo": map[string]interface{}{
 				"name":    "codag",
-				"version": "0.1.5",
+				"version": s.version,
 			},
 		})
 	case "notifications/initialized":

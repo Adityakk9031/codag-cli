@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"os"
 	osexec "os/exec"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/codag-megalith/codag-cli/internal/analytics"
 	"github.com/codag-megalith/codag-cli/internal/api"
 	"github.com/codag-megalith/codag-cli/internal/config"
 	childexec "github.com/codag-megalith/codag-cli/internal/exec"
+	"github.com/codag-megalith/codag-cli/internal/passthrough"
 	"github.com/codag-megalith/codag-cli/internal/source"
 	"github.com/spf13/cobra"
 )
@@ -77,7 +80,12 @@ var wrapCmd = &cobra.Command{
 
 Default output is a terse compact incident summary for agents and terminals.
 Use --mode capsule for the structured JSON capsule, or --mode parse for the
-raw templater output.`,
+raw templater output.
+
+The `+"`--`"+` separator is optional: flags after the command go to the command.
+Collection is bounded (20,000 lines / 90s; a stderr note is printed if a
+bound truncates the stream), and the wrapped command's exit code is
+propagated as codag's own exit code.`,
 	RunE: runWrap,
 }
 
@@ -113,8 +121,12 @@ func wrapProRequiredError(mode string, upgradePath string) error {
 }
 
 func init() {
+	// Stop flag parsing at the first positional arg so the wrapped
+	// command's own flags pass through verbatim — `codag wrap vercel logs
+	// --since=1h` works without the `--` separator (which also still works).
+	wrapCmd.Flags().SetInterspersed(false)
 	wrapCmd.Flags().String("service", "", "Service tag for these lines")
-	wrapCmd.Flags().String("source", "", "Where the logs came from (auto-detected from the wrapped command; e.g. railway, vercel, kubectl). Override to label explicitly.")
+	wrapCmd.Flags().String("source", "", "Log origin label (auto-detected; e.g. railway, vercel, kubectl)")
 	wrapCmd.Flags().String("level", "info", "Default level for lines lacking a level")
 	wrapCmd.Flags().String("incident-type", "", "Incident type label (free-form)")
 	wrapCmd.Flags().String("mode", "compact", "Output mode: compact | capsule | parse")
@@ -128,9 +140,15 @@ func runWrap(cmd *cobra.Command, args []string) error {
 
 	var lines []string
 	var err error // child-command exit error; nil for the stdin path
+	var truncNote string
 	if len(args) > 0 {
+		// SIGINT/SIGTERM cancel the child (no orphaned `--tail` streams);
+		// stop() right after collection restores default handling, so a
+		// second signal during the API upload kills codag itself.
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		var fatalErr error
-		lines, err, fatalErr = readChildOutput(args)
+		lines, truncNote, err, fatalErr = readChildOutput(ctx, args)
+		stop()
 		if fatalErr != nil {
 			return fatalErr // child produced no output AND failed to start
 		}
@@ -163,6 +181,11 @@ func runWrap(cmd *cobra.Command, args []string) error {
 	asJSON, _ := cmd.Flags().GetBool("json")
 	quiet, _ := cmd.Flags().GetBool("quiet")
 
+	// A capped/timed-out log window silently reads as complete — say so.
+	if truncNote != "" && !quiet {
+		fmt.Fprintf(os.Stderr, "[codag] note: %s\n", truncNote)
+	}
+
 	if err != nil && level == "info" {
 		level = "error"
 	}
@@ -178,7 +201,7 @@ func runWrap(cmd *cobra.Command, args []string) error {
 	switch mode {
 	case "parse":
 		stopSpinner := startSpinner("parsing", quiet)
-		resp, perr := client.Parse(lines)
+		resp, perr := client.Parse(cmd.Context(), lines)
 		stopSpinner()
 		if perr != nil {
 			apiErr = perr
@@ -205,7 +228,7 @@ func runWrap(cmd *cobra.Command, args []string) error {
 		req := api.CapsuleRequest{Lines: records}
 		req.Metadata = source.Metadata(incType, src)
 		stopSpinner := startSpinner("compacting", quiet)
-		resp, cerr := client.Capsule(req)
+		resp, cerr := client.Capsule(cmd.Context(), req)
 		stopSpinner()
 		if cerr != nil {
 			apiErr = cerr
@@ -220,11 +243,30 @@ func runWrap(cmd *cobra.Command, args []string) error {
 		return jsonOut(resp.Capsule)
 
 	default: // compact
+		if passthrough.ShouldPassThrough(len(lines), inToks) {
+			text := passthrough.RawText(lines)
+			outToks = inToks
+			stats := api.Stats{ElapsedMS: int(time.Since(wrapStart).Milliseconds())}
+			if !quiet {
+				writeSummary(os.Stderr, "wrap/compact", inToks, outToks, stats)
+			}
+			if asJSON {
+				analytics.Capture("cli_wrap_completed", wrapEventProps(mode, hadChild, inToks, outToks, time.Since(wrapStart), len(lines), nil))
+				return jsonOut(api.CompactResponse{
+					Text:            text,
+					Stats:           stats,
+					CompactEngine:   "passthrough",
+					CompactFallback: "tiny",
+				})
+			}
+			fmt.Println(text)
+			break
+		}
 		records := linesToRecords(lines, level, service)
 		req := api.CapsuleRequest{Lines: records}
 		req.Metadata = source.Metadata(incType, src)
 		stopSpinner := startSpinner("compacting", quiet)
-		resp, cerr := client.Compact(req)
+		resp, cerr := client.Compact(cmd.Context(), req)
 		stopSpinner()
 		if cerr != nil {
 			apiErr = cerr
@@ -260,28 +302,51 @@ func runWrap(cmd *cobra.Command, args []string) error {
 	analytics.Capture("cli_wrap_completed", wrapEventProps(mode, hadChild, inToks, outToks, time.Since(wrapStart), len(lines), nil))
 
 	// If the child failed, surface its exit code so callers/agents see it.
-	// (No-op for the stdin path — `err` is nil there.)
+	// (No-op for the stdin path — `err` is nil there.) Returned as a typed
+	// error rather than os.Exit so Execute still flushes analytics.
 	if err != nil {
-		if exitErr, ok := err.(*osexec.ExitError); ok {
-			os.Exit(exitErr.ExitCode())
+		var exitErr *osexec.ExitError
+		if errors.As(err, &exitErr) {
+			code := exitErr.ExitCode()
+			if code < 0 { // child killed by signal
+				code = 1
+			}
+			return exitCodeError{code: code}
 		}
 		return err
 	}
 	return nil
 }
 
-func readChildOutput(args []string) (lines []string, runErr error, fatalErr error) {
-	lines, runErr = childexec.Collect(context.Background(), args[0], args[1:], wrapMaxLines, wrapTimeout)
+func readChildOutput(ctx context.Context, args []string) (lines []string, truncNote string, runErr error, fatalErr error) {
+	lines, hitCap, runErr := childexec.Collect(ctx, args[0], args[1:], wrapMaxLines, wrapTimeout)
 	if len(lines) == 0 {
 		if runErr != nil {
-			return nil, nil, fmt.Errorf("child command failed and produced no log lines: %s\nunderlying error: %w\n\n%s", strings.Join(args, " "), runErr, wrapUsageExamples)
+			return nil, "", nil, fmt.Errorf("child command failed and produced no log lines: %s\nunderlying error: %w\n\n%s", strings.Join(args, " "), runErr, wrapUsageExamples)
 		}
-		return nil, nil, wrapEmptyInputError("child command `" + strings.Join(args, " ") + "`")
+		return nil, "", nil, wrapEmptyInputError("child command `" + strings.Join(args, " ") + "`")
 	}
-	if errors.Is(runErr, context.DeadlineExceeded) {
+	truncNote = truncationNote(hitCap, runErr, len(lines))
+	// A timeout or an interrupt means "compact what we collected", same as
+	// hitting the line cap — not a failure.
+	if errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, context.Canceled) {
 		runErr = nil
 	}
-	return lines, runErr, nil
+	return lines, truncNote, runErr, nil
+}
+
+// truncationNote describes why the collected log window is partial, or ""
+// when the child ran to completion within bounds.
+func truncationNote(hitCap bool, runErr error, collected int) string {
+	switch {
+	case hitCap:
+		return fmt.Sprintf("input truncated at the %d-line cap; the summary covers only the collected prefix", wrapMaxLines)
+	case errors.Is(runErr, context.DeadlineExceeded):
+		return fmt.Sprintf("log command was still streaming at the %s limit; the summary covers the %d lines collected", wrapTimeout, collected)
+	case errors.Is(runErr, context.Canceled):
+		return fmt.Sprintf("interrupted; the summary covers the %d lines collected", collected)
+	}
+	return ""
 }
 
 func jsonOut(v any) error {

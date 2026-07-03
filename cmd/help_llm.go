@@ -43,11 +43,12 @@ If codag MCP tools are available:
 
 ## CLI fallback patterns
 
-1. Wrap a log command:
+1. Wrap a log command (the ` + "`--`" + ` separator is optional — flags after
+   the command go to the command):
    ` + "$ codag wrap -- vercel logs --since 1h" + `
-   ` + "$ codag wrap -- railway logs --service worker" + `
+   ` + "$ codag wrap railway logs --service worker" + `
    ` + "$ codag wrap -- aws logs tail /aws/lambda/my-fn --since 30m" + `
-   ` + "$ codag wrap -- kubectl logs my-pod --tail=2000" + `
+   ` + "$ codag wrap kubectl logs my-pod --tail=2000" + `
 
 2. Read a local file:
    ` + "$ codag wrap -- cat /var/log/app.log" + `
@@ -87,10 +88,25 @@ If codag MCP tools are available:
 ## Reading the output
 
 Every command writes a one-line summary to STDERR like:
-  [codag] 12450→340 tok (97% reduction) in 1.2s
+  [codag] 12450→340 est. tok (97% reduction) in 1.2s
 
-This tells you input tokens, output tokens, reduction percentage, and latency.
+This tells you estimated input tokens, estimated output tokens, reduction percentage, and latency.
 Use it to confirm compression worked.
+
+Tiny inputs (roughly ≤10 lines or ≤225 est. tokens) are returned verbatim
+without a server round-trip; ` + "`--json`" + ` labels these ` + "`compact_engine: passthrough`" + `.
+
+## Bounds and truncation
+
+Log collection is bounded: 20,000 lines or 90 seconds, whichever hits first.
+When a bound (or Ctrl-C) cuts the stream short, codag says so explicitly:
+
+- CLI: a ` + "`[codag] note: ...`" + ` line on stderr before the summary.
+- MCP tools: ` + "`[codag] note: ...`" + ` lines appended to the result text,
+  including the wrapped command's exit status if it failed.
+
+A summary carrying such a note covers a PARTIAL log window — do not treat it
+as the complete picture; narrow the query (e.g. ` + "`--since`" + `, ` + "`--tail`" + `) instead.
 
 ## Failure modes
 

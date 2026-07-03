@@ -56,8 +56,7 @@ func (ghSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.FetchO
 			if opts.MaxLines > 0 && emitted >= opts.MaxLines {
 				return
 			}
-			args := append([]string{"run", "view", fmt.Sprintf("%d", id), "--log-failed"}, repoArgs...)
-			s, err := exec.StreamStdout(ctx, "gh", args, perRun)
+			s, err := exec.StreamStdout(ctx, "gh", ghRunViewArgs(id, repoArgs), perRun)
 			if err != nil {
 				logFetchErr(fmt.Sprintf("gh_actions/%d", id), err)
 				continue
@@ -79,6 +78,11 @@ func (ghSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.FetchO
 		}
 	}()
 	return out, nil
+}
+
+// ghRunViewArgs builds the `gh run view` invocation for one failed run.
+func ghRunViewArgs(id int64, repoArgs []string) []string {
+	return append([]string{"run", "view", fmt.Sprintf("%d", id), "--log-failed"}, repoArgs...)
 }
 
 func ghListFailedRuns(ctx context.Context, limit int, repoArgs []string) ([]int64, error) {

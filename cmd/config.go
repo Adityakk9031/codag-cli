@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
@@ -71,6 +72,9 @@ func runConfigSet(_ *cobra.Command, args []string) error {
 	}
 	switch key {
 	case "server":
+		if err := validateServerURL(val); err != nil {
+			return err
+		}
 		c.Server = val
 	case "telemetry":
 		switch strings.ToLower(val) {
@@ -118,21 +122,15 @@ func runConfigGet(_ *cobra.Command, args []string) error {
 		fmt.Println(v)
 		return nil
 	}
+	// Report the RESOLVED value — including env overrides and defaults — so
+	// `config get` always matches what the CLI actually does at runtime.
 	switch key {
 	case "server":
-		fmt.Println(c.Server)
+		fmt.Println(config.ResolveServer(""))
 	case "telemetry":
-		if c.TelemetryOptOut {
-			fmt.Println("off")
-		} else {
-			fmt.Println("on")
-		}
+		fmt.Println(onOff(!config.TelemetryDisabled()))
 	case "updates", "update-check", "update_check":
-		if c.UpdateCheckOptOut {
-			fmt.Println("off")
-		} else {
-			fmt.Println("on")
-		}
+		fmt.Println(onOff(!config.UpdateChecksDisabled()))
 	case "api-key", "api_key":
 		return fmt.Errorf("api-key is no longer supported; sign in with `codag auth login`")
 	default:
@@ -141,24 +139,39 @@ func runConfigGet(_ *cobra.Command, args []string) error {
 	return nil
 }
 
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
+// validateServerURL rejects values that would only fail later with a
+// confusing transport error (e.g. a host without a scheme).
+func validateServerURL(val string) error {
+	u, err := url.Parse(val)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("server must be a full URL like %s (got %q)", config.DefaultServer, val)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("server URL must use http or https (got %q)", val)
+	}
+	return nil
+}
+
 func runConfigShow(_ *cobra.Command, _ []string) error {
 	c, _ := config.Load()
+	// Resolved values (env overrides included), same as `config get`.
 	out := map[string]string{
 		"config_file": config.ConfigPath(),
 		"server":      config.ResolveServer(""),
-		"telemetry":   "on",
-		"updates":     "on",
+		"telemetry":   onOff(!config.TelemetryDisabled()),
+		"updates":     onOff(!config.UpdateChecksDisabled()),
 	}
 	if c != nil && c.AccessToken != "" {
 		out["auth"] = "OAuth (signed in)"
 	} else {
 		out["auth"] = "(not signed in — run `codag auth login`)"
-	}
-	if c != nil && c.TelemetryOptOut {
-		out["telemetry"] = "off"
-	}
-	if c != nil && c.UpdateCheckOptOut {
-		out["updates"] = "off"
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")

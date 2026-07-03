@@ -128,7 +128,7 @@ func (r *Runner) runOne(ctx context.Context, cfg *config.Config, s Source, opts 
 		}
 		batchN++
 		req := api.WarmRequest{Lines: batch, Source: s.Name()}
-		resp, err := r.Client.WarmCache(req)
+		resp, err := r.Client.WarmCache(ctx, req)
 		if err != nil {
 			// Quota exceeded is a clean stop signal — record it as a
 			// distinct stats row (not "warm batch N failed") so the user
@@ -204,7 +204,7 @@ func (r *Runner) replaySamples(ctx context.Context, stats *Stats) {
 			return
 		default:
 		}
-		resp, err := r.Client.Parse(sample)
+		resp, err := r.Client.Parse(ctx, sample)
 		if err != nil {
 			continue
 		}

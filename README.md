@@ -37,6 +37,10 @@ With Go:
 go install github.com/codag-megalith/codag-cli@latest
 ```
 
+Binaries built with `go install` report the module version from Go build
+info (commit/date metadata come only with release builds); a plain
+`go build` from a source checkout reports `dev`.
+
 The installer writes a bash completion script to
 `${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/codag` when the
 installed binary supports it. To enable completion manually in an existing bash
@@ -108,6 +112,7 @@ export CODAG_UPDATE_CHECK=0
 | `codag mcp serve` | Run the MCP server used by agents after `codag setup`. |
 | `codag disable` | Remove Codag MCP tools from known agent configs. |
 | `codag auth login` | Sign in with the browser device-flow login. |
+| `codag auth status` (alias `codag whoami`) | Show the current sign-in state. |
 | `codag auth refresh` | Refresh the saved OAuth session. |
 | `codag auth logout` | Remove saved OAuth tokens. |
 | `codag config <set|get|show>` | Manage local CLI configuration. |

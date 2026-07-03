@@ -29,11 +29,22 @@ func runUpdate(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	if isDevBuild() {
+		// A source build has no comparable version — report the latest
+		// release without claiming an upgrade is "available".
+		info.Available = false
+	}
 	rememberUpdateCheck(info)
 
 	asJSON, _ := cmd.Flags().GetBool("json")
 	if asJSON {
 		return json.NewEncoder(os.Stdout).Encode(info)
+	}
+
+	if isDevBuild() {
+		fmt.Printf("codag dev (source build); latest release is %s.\n", info.Latest)
+		fmt.Printf("Install a release build with: %s\n", updatecheck.InstallCommand)
+		return nil
 	}
 
 	if info.Available {

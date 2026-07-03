@@ -48,7 +48,9 @@ var authRefreshCmd = &cobra.Command{
 	Use:   "refresh",
 	Short: "Force-refresh the access token (also runs implicitly on 401)",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		tok, err := auth.ForceRefresh()
+		// The user asked for a fresh token — treat the current one as
+		// rejected so the recent-refresh reuse window doesn't return it.
+		tok, err := auth.ForceRefresh(config.ResolveAccessToken())
 		if err != nil {
 			return err
 		}
@@ -62,7 +64,8 @@ var authStatusCmd = &cobra.Command{
 	Short:   "Show current sign-in state",
 	Aliases: []string{"whoami"},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return printAuthStatus()
+		asJSON, _ := cmd.Flags().GetBool("json")
+		return printAuthStatus(asJSON)
 	},
 }
 
@@ -71,20 +74,49 @@ var whoamiCmd = &cobra.Command{
 	Use:   "whoami",
 	Short: "Show current sign-in state (alias for `codag auth status`)",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return printAuthStatus()
+		asJSON, _ := cmd.Flags().GetBool("json")
+		return printAuthStatus(asJSON)
 	},
 }
 
-// printAuthStatus is shared by `auth status` and `whoami`.
-func printAuthStatus() error {
+// printAuthStatus is shared by `auth status` and `whoami`. asJSON emits a
+// machine-readable shape for agents/scripts ("am I signed in?").
+func printAuthStatus(asJSON bool) error {
 	cfg, _ := config.Load()
 	server := config.ResolveServer("")
 	if cfg == nil || cfg.AccessToken == "" {
+		if asJSON {
+			return jsonOut(map[string]any{"signed_in": false, "server": server})
+		}
 		fmt.Println("not signed in. run `codag auth login` to sign in via your browser.")
 		return nil
 	}
+
+	out := map[string]any{
+		"signed_in":    true,
+		"server":       server,
+		"access_token": maskToken(cfg.AccessToken),
+	}
+	if cfg.ExpiresAt > 0 {
+		out["expires_at"] = cfg.ExpiresAt
+	}
+	info, whoErr := auth.DefaultEndpoints().Whoami(cfg.AccessToken)
+	if whoErr != nil {
+		out["server_check"] = fmt.Sprintf("failed: %v", whoErr)
+	} else {
+		out["server_check"] = "ok"
+		for jsonKey, infoKey := range map[string]string{"user": "email", "org": "org_name", "role": "role"} {
+			if v, ok := info[infoKey]; ok {
+				out[jsonKey] = v
+			}
+		}
+	}
+
+	if asJSON {
+		return jsonOut(out)
+	}
 	fmt.Printf("server:        %s\n", server)
-	fmt.Printf("access token:  %s\n", maskToken(cfg.AccessToken))
+	fmt.Printf("access token:  %s\n", out["access_token"])
 	if cfg.ExpiresAt > 0 {
 		ttl := time.Until(time.Unix(cfg.ExpiresAt, 0))
 		if ttl > 0 {
@@ -93,19 +125,14 @@ func printAuthStatus() error {
 			fmt.Printf("expires:       %s ago (refresh will run on next request)\n", (-ttl).Round(time.Second))
 		}
 	}
-	info, err := auth.DefaultEndpoints().Whoami(cfg.AccessToken)
-	if err != nil {
-		fmt.Printf("server check:  failed (%v)\n", err)
+	if whoErr != nil {
+		fmt.Printf("server check:  failed (%v)\n", whoErr)
 		return nil
 	}
-	if u, ok := info["email"]; ok {
-		fmt.Printf("user:          %v\n", u)
-	}
-	if o, ok := info["org_name"]; ok {
-		fmt.Printf("org:           %v\n", o)
-	}
-	if r, ok := info["role"]; ok {
-		fmt.Printf("role:          %v\n", r)
+	for _, row := range []struct{ label, key string }{{"user", "user"}, {"org", "org"}, {"role", "role"}} {
+		if v, ok := out[row.key]; ok {
+			fmt.Printf("%-14s %v\n", row.label+":", v)
+		}
 	}
 	return nil
 }
@@ -174,6 +201,8 @@ func init() {
 	authCmd.AddCommand(authLogoutCmd)
 	authCmd.AddCommand(authRefreshCmd)
 	authCmd.AddCommand(authStatusCmd)
+	authStatusCmd.Flags().Bool("json", false, "Emit machine-readable JSON to stdout")
+	whoamiCmd.Flags().Bool("json", false, "Emit machine-readable JSON to stdout")
 }
 
 func maskToken(tok string) string {

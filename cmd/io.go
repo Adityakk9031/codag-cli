@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/codag-megalith/codag-cli/internal/api"
 	"github.com/codag-megalith/codag-cli/internal/config"
+	"github.com/codag-megalith/codag-cli/internal/passthrough"
 	"github.com/spf13/cobra"
 )
 
@@ -118,19 +120,12 @@ func detectRASLevel(upper string) (string, bool) {
 
 // estTokens is a rough chars/4 estimate (matches the server's heuristic).
 func estTokens(s string) int {
-	if len(s) < 4 {
-		return 1
-	}
-	return len(s) / 4
+	return passthrough.EstTokens(s)
 }
 
 // totalTokens of a slice of lines.
 func totalTokens(lines []string) int {
-	n := 0
-	for _, l := range lines {
-		n += estTokens(l)
-	}
-	return n
+	return passthrough.TotalEstTokens(lines)
 }
 
 // summary is the human-friendly stderr line shown after every command.
@@ -144,19 +139,27 @@ func writeSummary(w io.Writer, label string, in, out int, stats api.Stats) {
 		if reduction < 0 {
 			reduction = 0
 		}
-		if reduction >= 99.95 && out > 0 {
-			pct = "99.9%"
-		} else if reduction >= 99.0 {
-			pct = fmt.Sprintf("%.1f%%", reduction)
-		} else {
-			pct = fmt.Sprintf("%.0f%%", reduction)
-		}
+		pct = formatReductionPct(reduction, out)
 	}
 	fmt.Fprintf(w,
-		"[codag] %d→%d tok (%s reduction) in %s\n",
+		"[codag] %d→%d est. tok (%s reduction) in %s\n",
 		in, out, pct, formatElapsed(stats.ElapsedMS),
 	)
 	_ = label // intentionally unused — see comment above
+}
+
+// formatReductionPct renders a reduction percentage with one decimal —
+// this is a glanceable stderr line, not a report — trimming a trailing
+// ".0" so clean values stay short ("50%", "99.5%"). It never renders
+// "100%" while any output remains, since that would misread as a lossless
+// result — such a value is clamped just below 100.
+func formatReductionPct(reduction float64, out int) string {
+	s := strconv.FormatFloat(reduction, 'f', 1, 64)
+	s = strings.TrimSuffix(s, ".0")
+	if out > 0 && s == "100" {
+		s = "99.9"
+	}
+	return s + "%"
 }
 
 // formatElapsed renders a millisecond duration as the most useful unit:

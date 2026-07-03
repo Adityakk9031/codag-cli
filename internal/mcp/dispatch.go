@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	osexec "os/exec"
 	"strings"
 	"time"
 
 	"github.com/codag-megalith/codag-cli/internal/api"
 	"github.com/codag-megalith/codag-cli/internal/config"
 	childexec "github.com/codag-megalith/codag-cli/internal/exec"
+	"github.com/codag-megalith/codag-cli/internal/passthrough"
 	"github.com/codag-megalith/codag-cli/internal/source"
 )
 
@@ -105,7 +107,7 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 		ctx = context.Background()
 	}
 
-	lines, runErr := childexec.Collect(ctx, cmd, args, mcpMaxLines, mcpTimeout)
+	lines, hitCap, runErr := childexec.Collect(ctx, cmd, args, mcpMaxLines, mcpTimeout)
 	if len(lines) == 0 {
 		if runErr != nil {
 			return "", fmt.Errorf("child failed and produced no output: %w", runErr)
@@ -115,13 +117,29 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 	if errors.Is(runErr, context.Canceled) {
 		return "", fmt.Errorf("cancelled: %w", runErr)
 	}
+
+	// Notes the agent needs to reason correctly: a capped or timed-out
+	// window otherwise reads as the complete log, and a failing fetch
+	// command otherwise reads as a healthy one.
+	var notes []string
+	if hitCap {
+		notes = append(notes, fmt.Sprintf("input truncated at the %d-line cap; the summary covers only the collected prefix", mcpMaxLines))
+	} else if errors.Is(runErr, context.DeadlineExceeded) {
+		notes = append(notes, fmt.Sprintf("log command was still streaming at the %s limit; the summary covers the %d lines collected", mcpTimeout, len(lines)))
+	}
 	if errors.Is(runErr, context.DeadlineExceeded) {
 		runErr = nil
+	}
+	if exitErr := (*osexec.ExitError)(nil); errors.As(runErr, &exitErr) {
+		notes = append(notes, fmt.Sprintf("wrapped command exited with status %d", exitErr.ExitCode()))
 	}
 
 	// If the child failed, force level up so the capsule doesn't shrug.
 	if runErr != nil && (level == "" || strings.EqualFold(level, "info")) {
 		level = "error"
+	}
+	if passthrough.ShouldPassThrough(len(lines), passthrough.TotalEstTokens(lines)) {
+		return withNotes(passthrough.RawText(lines), notes), nil
 	}
 
 	records := linesToRecords(lines, level, service)
@@ -131,14 +149,28 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 	src := source.Detect(append([]string{cmd}, args...), "")
 	req.Metadata = source.Metadata(incidentType, src)
 
-	resp, err := planAwareCompact(req)
+	resp, err := planAwareCompact(ctx, req)
 	if err != nil {
 		return "", wrapAPIError(err)
 	}
-	return resp.Text, nil
+	return withNotes(resp.Text, notes), nil
 }
 
-func compactRawText(raw string, level, service, incidentType, src string) (string, error) {
+// withNotes appends agent-addressed caveat lines to a tool result.
+func withNotes(text string, notes []string) string {
+	if len(notes) == 0 {
+		return text
+	}
+	var b strings.Builder
+	b.WriteString(strings.TrimRight(text, "\n"))
+	for _, n := range notes {
+		b.WriteString("\n[codag] note: ")
+		b.WriteString(n)
+	}
+	return b.String()
+}
+
+func compactRawText(ctx context.Context, raw string, level, service, incidentType, src string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("empty input")
 	}
@@ -149,6 +181,9 @@ func compactRawText(raw string, level, service, incidentType, src string) (strin
 	if len(lines) == 0 {
 		return "", fmt.Errorf("no non-empty lines in input")
 	}
+	if passthrough.ShouldPassThrough(len(lines), passthrough.TotalEstTokens(lines)) {
+		return passthrough.RawText(lines), nil
+	}
 	records := linesToRecords(lines, level, service)
 	req := api.CapsuleRequest{Lines: records}
 	// No command to detect from — the agent supplies the source. Fall back to
@@ -157,16 +192,16 @@ func compactRawText(raw string, level, service, incidentType, src string) (strin
 		src = "pasted"
 	}
 	req.Metadata = source.Metadata(incidentType, src)
-	resp, err := planAwareCompact(req)
+	resp, err := planAwareCompact(ctx, req)
 	if err != nil {
 		return "", wrapAPIError(err)
 	}
 	return resp.Text, nil
 }
 
-func planAwareCompact(req api.CapsuleRequest) (*api.CompactResponse, error) {
+func planAwareCompact(ctx context.Context, req api.CapsuleRequest) (*api.CompactResponse, error) {
 	client := api.New(config.ResolveServer(""))
-	return client.Compact(req)
+	return client.Compact(ctx, req)
 }
 
 func strArg(args map[string]any, key string) string {

@@ -2,6 +2,11 @@ package cmd
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	osexec "os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +106,7 @@ func TestWriteSummaryDoesNotRoundFiniteCompressionToOneHundred(t *testing.T) {
 	writeSummary(&b, "wrap/compact", 360140, 1835, api.Stats{ElapsedMS: 1700})
 	got := b.String()
 	for _, want := range []string{
-		"360140→1835 tok",
+		"360140→1835 est. tok",
 		"99.5% reduction",
 		"in 1.7s",
 	} {
@@ -111,5 +116,124 @@ func TestWriteSummaryDoesNotRoundFiniteCompressionToOneHundred(t *testing.T) {
 	}
 	if strings.Contains(got, "100% reduction") {
 		t.Fatalf("summary rounded finite compression to 100%%: %q", got)
+	}
+}
+
+func TestReadChildOutputCancelKeepsCollectedLines(t *testing.T) {
+	// A cancelled context (Ctrl-C / SIGTERM) should kill the child and
+	// return what was collected so far as a success, like a timeout does.
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		cancel()
+	}()
+
+	start := time.Now()
+	lines, truncNote, runErr, fatalErr := readChildOutput(ctx, []string{"sh", "-c", "echo line1; sleep 30"})
+	elapsed := time.Since(start)
+
+	if fatalErr != nil {
+		t.Fatalf("fatalErr = %v, want nil", fatalErr)
+	}
+	if runErr != nil {
+		t.Fatalf("runErr = %v, want nil (cancel treated like timeout)", runErr)
+	}
+	if len(lines) != 1 || lines[0] != "line1" {
+		t.Fatalf("lines = %v, want [line1]", lines)
+	}
+	if !strings.Contains(truncNote, "interrupted") {
+		t.Fatalf("truncNote = %q, want an interrupted note", truncNote)
+	}
+	if elapsed > 10*time.Second {
+		t.Fatalf("readChildOutput took %v; child not killed on cancel", elapsed)
+	}
+}
+
+func TestTruncationNote(t *testing.T) {
+	if got := truncationNote(false, nil, 100); got != "" {
+		t.Fatalf("clean run note = %q, want empty", got)
+	}
+	if got := truncationNote(true, nil, 20000); !strings.Contains(got, "20000-line cap") {
+		t.Fatalf("cap note = %q, want line-cap mention", got)
+	}
+	if got := truncationNote(false, context.DeadlineExceeded, 4321); !strings.Contains(got, "4321 lines") || !strings.Contains(got, "1m30s") {
+		t.Fatalf("timeout note = %q, want collected count + limit", got)
+	}
+	if got := truncationNote(false, context.Canceled, 7); !strings.Contains(got, "interrupted") {
+		t.Fatalf("cancel note = %q, want interrupted", got)
+	}
+}
+
+func TestChildExitCodeMapping(t *testing.T) {
+	if _, ok := ChildExitCode(nil); ok {
+		t.Fatal("nil error should not carry an exit code")
+	}
+	if _, ok := ChildExitCode(errors.New("boom")); ok {
+		t.Fatal("plain error should not carry an exit code")
+	}
+	code, ok := ChildExitCode(fmt.Errorf("wrapped: %w", exitCodeError{code: 3}))
+	if !ok || code != 3 {
+		t.Fatalf("ChildExitCode = (%d, %v), want (3, true)", code, ok)
+	}
+}
+
+// TestWrapPropagatesChildExitCode re-execs the test binary; the helper runs
+// the real `codag wrap` command against a failing child and exits with the
+// code carried by exitCodeError — the same mapping main() performs.
+func TestWrapPropagatesChildExitCode(t *testing.T) {
+	cmd := osexec.Command(os.Args[0], "-test.run=TestWrapExitHelper")
+	cmd.Env = append(os.Environ(),
+		"CODAG_WRAP_TEST_EXIT=1",
+		"CODAG_TELEMETRY=0",
+		"CODAG_UPDATE_CHECK=0",
+		"XDG_CONFIG_HOME="+t.TempDir(),
+	)
+	out, err := cmd.CombinedOutput()
+
+	var exitErr *osexec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("expected ExitError, got %T (output: %s)", err, out)
+	}
+	if got := exitErr.ExitCode(); got != 3 {
+		t.Fatalf("exit code = %d, want 3 (output: %s)", got, out)
+	}
+	if !strings.Contains(string(out), "boom") {
+		t.Fatalf("child output not surfaced: %s", out)
+	}
+}
+
+func TestWrapExitHelper(t *testing.T) {
+	if os.Getenv("CODAG_WRAP_TEST_EXIT") != "1" {
+		return
+	}
+	// No `--` separator: SetInterspersed(false) must route the child's
+	// own flags (-c) to the child instead of erroring in cobra. One tiny
+	// line → passthrough short-circuit, so no server is contacted.
+	rootCmd.SetArgs([]string{"wrap", "--quiet", "sh", "-c", "echo boom; exit 3"})
+	err := Execute()
+	if code, ok := ChildExitCode(err); ok {
+		os.Exit(code)
+	}
+	fmt.Fprintln(os.Stderr, "helper: expected exitCodeError, got:", err)
+	os.Exit(99)
+}
+
+func TestFormatReductionPct(t *testing.T) {
+	cases := []struct {
+		reduction float64
+		out       int
+		want      string
+	}{
+		{0, 100, "0%"},               // no reduction
+		{50, 100, "50%"},             // clean integer, no trailing ".0"
+		{99.5, 10, "99.5%"},          // one decimal
+		{99.49047592, 1835, "99.5%"}, // rounded to one decimal for the human line
+		{99.999999, 5, "99.9%"},      // would round to 100 -> clamped, output remains
+		{100, 0, "100%"},             // genuinely lossless (no output) -> 100 is honest
+	}
+	for _, c := range cases {
+		if got := formatReductionPct(c.reduction, c.out); got != c.want {
+			t.Errorf("formatReductionPct(%v, %d) = %q, want %q", c.reduction, c.out, got, c.want)
+		}
 	}
 }

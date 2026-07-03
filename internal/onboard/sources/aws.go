@@ -67,8 +67,7 @@ func (awsSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fetch
 			if opts.MaxLines > 0 && emitted >= opts.MaxLines {
 				return
 			}
-			args := []string{"logs", "tail", g, "--since", formatSince(opts.Since), "--format", "short"}
-			s, err := exec.StreamStdout(ctx, "aws", args, perGroup)
+			s, err := exec.StreamStdout(ctx, "aws", awsTailArgs(g, opts.Since), perGroup)
 			if err != nil {
 				logFetchErr("aws/"+g, err)
 				continue
@@ -90,6 +89,11 @@ func (awsSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fetch
 		}
 	}()
 	return out, nil
+}
+
+// awsTailArgs builds the `aws logs tail` invocation for one log group.
+func awsTailArgs(group string, since time.Duration) []string {
+	return []string{"logs", "tail", group, "--since", formatSince(since), "--format", "short"}
 }
 
 // awsListGroups returns log group names ordered by most-recent activity.

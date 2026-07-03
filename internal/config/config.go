@@ -14,7 +14,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
+
+// fileMu serializes Load/Save within this process. The MCP server handles
+// tool calls on concurrent goroutines that can each trigger a token save
+// (anonymous mint, OAuth refresh); without this a Load racing a Save can
+// observe a half-written file and a slow Save can drop another's update.
+var fileMu sync.Mutex
 
 const (
 	// DefaultServer is the hosted codag API. Override with CODAG_SERVER for
@@ -97,6 +104,8 @@ func path() (string, error) {
 // Load reads the config file. Returns an empty Config (no error) if missing.
 // Unknown JSON keys (e.g. legacy `api_key`) are silently ignored.
 func Load() (*Config, error) {
+	fileMu.Lock()
+	defer fileMu.Unlock()
 	p, err := path()
 	if err != nil {
 		return nil, err
@@ -116,8 +125,12 @@ func Load() (*Config, error) {
 }
 
 // Save writes the config to disk (creating the directory if needed).
-// File mode 0600 because it holds the OAuth refresh token.
+// File mode 0600 because it holds the OAuth refresh token. The write is
+// atomic (temp file + rename) so a concurrent reader never sees a
+// truncated file.
 func Save(c *Config) error {
+	fileMu.Lock()
+	defer fileMu.Unlock()
 	p, err := path()
 	if err != nil {
 		return err
@@ -129,7 +142,23 @@ func Save(c *Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, data, 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), p)
 }
 
 // ResolveServer: flag > env > config > default.

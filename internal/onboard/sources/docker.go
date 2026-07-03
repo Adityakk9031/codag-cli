@@ -50,8 +50,7 @@ func (dockerSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fe
 			if opts.MaxLines > 0 && emitted >= opts.MaxLines {
 				return
 			}
-			args := []string{"logs", "--since", formatSince(opts.Since), ct}
-			s, err := exec.Stream(ctx, "docker", args, perCt)
+			s, err := exec.Stream(ctx, "docker", dockerLogArgs(ct, opts.Since), perCt)
 			if err != nil {
 				logFetchErr("docker/"+ct, err)
 				continue
@@ -73,6 +72,11 @@ func (dockerSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fe
 		}
 	}()
 	return out, nil
+}
+
+// dockerLogArgs builds the `docker logs` invocation for one container.
+func dockerLogArgs(container string, since time.Duration) []string {
+	return []string{"logs", "--since", formatSince(since), container}
 }
 
 func dockerListContainers(ctx context.Context) ([]string, error) {

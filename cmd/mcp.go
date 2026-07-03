@@ -28,7 +28,7 @@ Manual smoke test:
 For agent registration use:
   codag setup`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		s := mcp.NewServer()
+		s := mcp.NewServer(Version)
 		mcp.RegisterAll(s)
 		return s.Serve()
 	},

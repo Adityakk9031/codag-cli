@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -13,10 +14,35 @@ import (
 )
 
 var (
-	Version   = "0.1.12"
+	Version   = "dev" // injected via ldflags on release builds; see resolveVersion
 	Commit    = "none"
 	BuildDate = "unknown"
 )
+
+func init() {
+	buildInfo := ""
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		buildInfo = bi.Main.Version
+	}
+	Version = resolveVersion(Version, buildInfo)
+}
+
+// resolveVersion picks the version the binary reports: the ldflags-injected
+// value when present (release builds), else the module version Go stamps on
+// `go install ...@vX.Y.Z` binaries, else "dev" (local `go build`). Without
+// the build-info fallback, go-install users saw a stale hardcoded version
+// and a permanent false "update available" nag.
+func resolveVersion(injected, buildInfo string) string {
+	if injected != "" && injected != "dev" {
+		return injected
+	}
+	if buildInfo != "" && buildInfo != "(devel)" {
+		return strings.TrimPrefix(buildInfo, "v")
+	}
+	return "dev"
+}
+
+func isDevBuild() bool { return Version == "dev" }
 
 var (
 	cmdStart    time.Time
@@ -39,11 +65,11 @@ and your agent to reduce noisy raw output.
 
 Quick start:
   $ codag setup                                       # one-time: register MCP tools with agents
-  $ codag disable                                     # remove codag MCP tools from agents
   $ codag wrap -- vercel logs --since=1h              # wrap a provider CLI
   $ codag wrap -- cat /var/log/app.log                # wrap a local file
   $ kubectl logs my-pod | codag wrap                  # or pipe stdin
-  $ codag help-llm                                    # paste into an agent for usage`,
+  $ codag help-llm                                    # paste into an agent for usage
+  $ codag disable                                     # remove codag MCP tools from agents`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
@@ -63,15 +89,17 @@ func Execute() error {
 	err := rootCmd.Execute()
 	// Fire completion event regardless of success/failure. PersistentPostRun
 	// in cobra is skipped when RunE returns non-nil, so handle it here.
+	// A wrapped child's own exit code is not a CLI failure.
+	_, isChildExit := ChildExitCode(err)
 	if cmdName != "" {
 		event := "cli_command_completed"
 		props := map[string]any{
 			"command":     cmdName,
 			"fullpath":    cmdFullPath,
 			"duration_ms": time.Since(cmdStart).Milliseconds(),
-			"ok":          err == nil,
+			"ok":          err == nil || isChildExit,
 		}
-		if err != nil {
+		if err != nil && !isChildExit {
 			event = "cli_command_failed"
 			addTelemetryError(props, err)
 		}
@@ -131,7 +159,9 @@ func maybeReportUpdate(cmd *cobra.Command) {
 }
 
 func shouldAutoCheckUpdate(cmd *cobra.Command) bool {
-	if cmd == nil || config.UpdateChecksDisabled() || os.Getenv("CI") != "" {
+	// A dev/source build has no comparable release version — any check
+	// would nag forever.
+	if cmd == nil || isDevBuild() || config.UpdateChecksDisabled() || os.Getenv("CI") != "" {
 		return false
 	}
 	if !stderrIsTerminal() {

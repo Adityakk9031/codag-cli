@@ -9,8 +9,10 @@ package exec
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os/exec"
 	"strings"
 	"sync"
@@ -19,6 +21,15 @@ import (
 )
 
 const maxLineLen = 256 * 1024
+
+// streamWaitDelay bounds how long we wait for the child's I/O pipes to
+// close after the child exits (or is killed on ctx cancel / line cap).
+// Without it, a grandchild that inherited the pipes — `sh -c 'echo x;
+// sleep 300'` leaves `sleep` holding stdout — blocks the scanners until
+// the grandchild exits, hanging Collect long past its timeout. After the
+// delay the pipes are force-closed; an orphaned grandchild keeps running
+// but no longer stalls codag.
+const streamWaitDelay = 2 * time.Second
 
 // Stream spawns `cmd args...` and returns a channel of non-empty trimmed
 // stdout+stderr lines. The channel closes when the child exits, the
@@ -29,15 +40,23 @@ const maxLineLen = 256 * 1024
 // On context cancel or maxLines reached, the child is killed via the
 // context. Always drain the channel — leaking a reader leaks a goroutine.
 type Streamed struct {
-	Lines <-chan string
-	wait  func() error
+	Lines    <-chan string
+	wait     func() error
+	hitLimit *atomic.Bool
 }
 
 func (s *Streamed) Wait() error { return s.wait() }
 
+// HitLineLimit reports whether the stream stopped because maxLines was
+// reached. Only meaningful once the Lines channel has closed. Callers
+// should surface this — a silently capped log window reads as complete.
+func (s *Streamed) HitLineLimit() bool { return s.hitLimit.Load() }
+
 // Collect streams a child command into memory with practical incident-sized
 // bounds. maxLines = 0 means unlimited; timeout = 0 means no extra timeout.
-func Collect(ctx context.Context, cmd string, args []string, maxLines int, timeout time.Duration) ([]string, error) {
+// truncated reports that the line cap cut the stream short; a timeout
+// surfaces as a context.DeadlineExceeded error with the collected lines.
+func Collect(ctx context.Context, cmd string, args []string, maxLines int, timeout time.Duration) (lines []string, truncated bool, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -48,13 +67,12 @@ func Collect(ctx context.Context, cmd string, args []string, maxLines int, timeo
 	}
 	s, err := Stream(ctx, cmd, args, maxLines)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var lines []string
 	for line := range s.Lines {
 		lines = append(lines, line)
 	}
-	return lines, s.Wait()
+	return lines, s.HitLineLimit(), s.Wait()
 }
 
 // Stream starts the child and begins emitting lines on the returned
@@ -79,6 +97,7 @@ func stream(ctx context.Context, cmd string, args []string, maxLines int, emitSt
 	}
 
 	c := exec.CommandContext(ctx, cmd, args...) // #nosec G204 -- codag intentionally wraps user-selected log commands without invoking a shell.
+	c.WaitDelay = streamWaitDelay
 	stdout, err := c.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("stdout pipe: %w", err)
@@ -135,7 +154,9 @@ func stream(ctx context.Context, cmd string, args []string, maxLines int, emitSt
 				return
 			}
 		}
-		if err := s.Err(); err != nil {
+		if err := s.Err(); err != nil && !errors.Is(err, fs.ErrClosed) {
+			// fs.ErrClosed is the WaitDelay force-close — end of stream,
+			// not a scan failure.
 			scanErrs <- err
 			_ = c.Process.Kill()
 		}
@@ -160,8 +181,12 @@ func stream(ctx context.Context, cmd string, args []string, maxLines int, emitSt
 
 	waitErr := make(chan error, 1)
 	go func() {
-		wg.Wait()
+		// Wait() first: with WaitDelay set it force-closes the pipes if a
+		// grandchild still holds them, which is what unblocks the
+		// scanners. (For well-behaved children the pipes hit EOF naturally
+		// and no force-close happens.)
 		runErr := c.Wait()
+		wg.Wait()
 		close(scanErrs)
 		close(out)
 		for err := range scanErrs {
@@ -178,11 +203,16 @@ func stream(ctx context.Context, cmd string, args []string, maxLines int, emitSt
 			waitErr <- err
 			return
 		}
+		if errors.Is(runErr, exec.ErrWaitDelay) {
+			// Child exited cleanly; only its orphaned I/O was cut off.
+			runErr = nil
+		}
 		waitErr <- withStderr(runErr)
 	}()
 
 	return &Streamed{
-		Lines: out,
-		wait:  func() error { return <-waitErr },
+		Lines:    out,
+		wait:     func() error { return <-waitErr },
+		hitLimit: &hitLimit,
 	}, nil
 }

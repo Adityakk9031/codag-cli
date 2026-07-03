@@ -8,11 +8,9 @@ import (
 	"github.com/codag-megalith/codag-cli/internal/config"
 )
 
-// This file exposes a non-interactive path to the per-provider credentials
-// that stepProviders() otherwise prompts for. `codag config set
-// datadog.api_key <value>` routes here so scripts/CI can populate
-// cfg.Providers without a TTY, and so the "set later via `codag config set
-// <provider>.<field>`" hints printed during setup are actually true.
+// This file is the sole write path for per-provider credentials.
+// `codag config set datadog.api_key <value>` routes here so scripts/CI can
+// populate cfg.Providers without a TTY (no terminal-echo prompt involved).
 
 // secretFields are credential fields masked on display (vs. host/org, which
 // are non-sensitive and shown in full).

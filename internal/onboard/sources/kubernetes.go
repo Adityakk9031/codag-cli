@@ -58,11 +58,7 @@ func (k8sSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fetch
 			if opts.MaxLines > 0 && emitted >= opts.MaxLines {
 				return
 			}
-			args := []string{"logs", p.ref, "--since=" + formatSince(opts.Since), "--all-containers=true"}
-			if p.ns != "" {
-				args = append(args, "-n", p.ns)
-			}
-			s, err := exec.StreamStdout(ctx, "kubectl", args, perPod)
+			s, err := exec.StreamStdout(ctx, "kubectl", k8sLogArgs(p, opts.Since), perPod)
 			if err != nil {
 				logFetchErr("kubernetes/"+p.ref, err)
 				continue
@@ -89,6 +85,15 @@ func (k8sSource) Fetch(ctx context.Context, _ *config.Config, opts onboard.Fetch
 type podRef struct {
 	ns  string
 	ref string // "pod/name"
+}
+
+// k8sLogArgs builds the `kubectl logs` invocation for one pod.
+func k8sLogArgs(p podRef, since time.Duration) []string {
+	args := []string{"logs", p.ref, "--since=" + formatSince(since), "--all-containers=true"}
+	if p.ns != "" {
+		args = append(args, "-n", p.ns)
+	}
+	return args
 }
 
 func k8sListPods(ctx context.Context) ([]podRef, error) {
