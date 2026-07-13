@@ -77,7 +77,7 @@ var wrapCmd = &cobra.Command{
 
 Output is a terse compact incident summary for agents and terminals.
 
-The `+"`--`"+` separator is optional: flags after the command go to the command.
+The ` + "`--`" + ` separator is optional: flags after the command go to the command.
 Collection is time-bounded (90s; a stderr note is printed if the bound
 truncates the stream), and the wrapped command's exit code is
 propagated as codag's own exit code.`,
