@@ -15,10 +15,7 @@ import (
 	"github.com/codag-megalith/codag-cli/internal/source"
 )
 
-const (
-	mcpMaxLines = 20_000
-	mcpTimeout  = 90 * time.Second
-)
+const mcpTimeout = 90 * time.Second
 
 // errAuthHint is the shape we surface to MCP agents when the codag API
 // rejects auth (or no token exists). Lifting it from the raw HTTP error
@@ -107,7 +104,7 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 		ctx = context.Background()
 	}
 
-	lines, hitCap, runErr := childexec.Collect(ctx, cmd, args, mcpMaxLines, mcpTimeout)
+	lines, _, runErr := childexec.Collect(ctx, cmd, args, 0, mcpTimeout)
 	if len(lines) == 0 {
 		if runErr != nil {
 			return "", fmt.Errorf("child failed and produced no output: %w", runErr)
@@ -118,13 +115,11 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 		return "", fmt.Errorf("cancelled: %w", runErr)
 	}
 
-	// Notes the agent needs to reason correctly: a capped or timed-out
-	// window otherwise reads as the complete log, and a failing fetch
-	// command otherwise reads as a healthy one.
+	// Notes the agent needs to reason correctly: a timed-out window
+	// otherwise reads as the complete log, and a failing fetch command
+	// otherwise reads as a healthy one.
 	var notes []string
-	if hitCap {
-		notes = append(notes, fmt.Sprintf("input truncated at the %d-line cap; the summary covers only the collected prefix", mcpMaxLines))
-	} else if errors.Is(runErr, context.DeadlineExceeded) {
+	if errors.Is(runErr, context.DeadlineExceeded) {
 		notes = append(notes, fmt.Sprintf("log command was still streaming at the %s limit; the summary covers the %d lines collected", mcpTimeout, len(lines)))
 	}
 	if errors.Is(runErr, context.DeadlineExceeded) {
@@ -174,7 +169,7 @@ func compactRawText(ctx context.Context, raw string, level, service, incidentTyp
 	if raw == "" {
 		return "", fmt.Errorf("empty input")
 	}
-	lines, err := readNonEmptyLines(strings.NewReader(raw), mcpMaxLines)
+	lines, err := readNonEmptyLines(strings.NewReader(raw), 0)
 	if err != nil {
 		return "", fmt.Errorf("read input: %w", err)
 	}

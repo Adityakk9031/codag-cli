@@ -150,16 +150,13 @@ func TestReadChildOutputCancelKeepsCollectedLines(t *testing.T) {
 }
 
 func TestTruncationNote(t *testing.T) {
-	if got := truncationNote(false, nil, 100); got != "" {
+	if got := truncationNote(nil, 100); got != "" {
 		t.Fatalf("clean run note = %q, want empty", got)
 	}
-	if got := truncationNote(true, nil, 20000); !strings.Contains(got, "20000-line cap") {
-		t.Fatalf("cap note = %q, want line-cap mention", got)
-	}
-	if got := truncationNote(false, context.DeadlineExceeded, 4321); !strings.Contains(got, "4321 lines") || !strings.Contains(got, "1m30s") {
+	if got := truncationNote(context.DeadlineExceeded, 4321); !strings.Contains(got, "4321 lines") || !strings.Contains(got, "1m30s") {
 		t.Fatalf("timeout note = %q, want collected count + limit", got)
 	}
-	if got := truncationNote(false, context.Canceled, 7); !strings.Contains(got, "interrupted") {
+	if got := truncationNote(context.Canceled, 7); !strings.Contains(got, "interrupted") {
 		t.Fatalf("cancel note = %q, want interrupted", got)
 	}
 }

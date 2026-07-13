@@ -96,8 +96,8 @@ without a server round-trip; ` + "`--json`" + ` labels these ` + "`compact_engin
 
 ## Bounds and truncation
 
-Log collection is bounded: 20,000 lines or 90 seconds, whichever hits first.
-When a bound (or Ctrl-C) cuts the stream short, codag says so explicitly:
+Log collection is time-bounded: 90 seconds (no line cap).
+When the bound (or Ctrl-C) cuts the stream short, codag says so explicitly:
 
 - CLI: a ` + "`[codag] note: ...`" + ` line on stderr before the summary.
 - MCP tools: ` + "`[codag] note: ...`" + ` lines appended to the result text,

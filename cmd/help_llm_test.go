@@ -10,7 +10,7 @@ import (
 func TestLLMDocDocumentsAgentContract(t *testing.T) {
 	for _, want := range []string{
 		// bounds + truncation notes
-		"20,000 lines or 90 seconds",
+		"90 seconds (no line cap)",
 		"[codag] note:",
 		"PARTIAL log window",
 		"exit status if it failed",

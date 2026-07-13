@@ -21,10 +21,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const (
-	wrapMaxLines = 20_000
-	wrapTimeout  = 90 * time.Second
-)
+const wrapTimeout = 90 * time.Second
 
 // startSpinner writes "compacting... Ns elapsed" to stderr every second while
 // the API call is in flight. Returns a stop func that clears the line and waits
@@ -81,8 +78,8 @@ var wrapCmd = &cobra.Command{
 Output is a terse compact incident summary for agents and terminals.
 
 The `+"`--`"+` separator is optional: flags after the command go to the command.
-Collection is bounded (20,000 lines / 90s; a stderr note is printed if a
-bound truncates the stream), and the wrapped command's exit code is
+Collection is time-bounded (90s; a stderr note is printed if the bound
+truncates the stream), and the wrapped command's exit code is
 propagated as codag's own exit code.`,
 	RunE: runWrap,
 }
@@ -321,16 +318,16 @@ func runWrap(cmd *cobra.Command, args []string) error {
 }
 
 func readChildOutput(ctx context.Context, args []string) (lines []string, truncNote string, runErr error, fatalErr error) {
-	lines, hitCap, runErr := childexec.Collect(ctx, args[0], args[1:], wrapMaxLines, wrapTimeout)
+	lines, _, runErr = childexec.Collect(ctx, args[0], args[1:], 0, wrapTimeout)
 	if len(lines) == 0 {
 		if runErr != nil {
 			return nil, "", nil, fmt.Errorf("child command failed and produced no log lines: %s\nunderlying error: %w\n\n%s", strings.Join(args, " "), runErr, wrapUsageExamples)
 		}
 		return nil, "", nil, wrapEmptyInputError("child command `" + strings.Join(args, " ") + "`")
 	}
-	truncNote = truncationNote(hitCap, runErr, len(lines))
-	// A timeout or an interrupt means "compact what we collected", same as
-	// hitting the line cap — not a failure.
+	truncNote = truncationNote(runErr, len(lines))
+	// A timeout or an interrupt means "compact what we collected", not a
+	// failure.
 	if errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, context.Canceled) {
 		runErr = nil
 	}
@@ -339,10 +336,8 @@ func readChildOutput(ctx context.Context, args []string) (lines []string, truncN
 
 // truncationNote describes why the collected log window is partial, or ""
 // when the child ran to completion within bounds.
-func truncationNote(hitCap bool, runErr error, collected int) string {
+func truncationNote(runErr error, collected int) string {
 	switch {
-	case hitCap:
-		return fmt.Sprintf("input truncated at the %d-line cap; the summary covers only the collected prefix", wrapMaxLines)
 	case errors.Is(runErr, context.DeadlineExceeded):
 		return fmt.Sprintf("log command was still streaming at the %s limit; the summary covers the %d lines collected", wrapTimeout, collected)
 	case errors.Is(runErr, context.Canceled):

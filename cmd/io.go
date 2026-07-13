@@ -22,10 +22,7 @@ func resolveAPIClient(cmd *cobra.Command) *api.Client {
 }
 
 // readLines reads non-empty newline-separated lines from a reader.
-// The line cap is high enough for normal structured JSON logs while still
-// bounding accidental single-line dumps.
 const maxLineLen = 256 * 1024
-const maxInputLines = 20_000
 
 func readLines(r io.Reader) ([]string, error) {
 	scanner := bufio.NewScanner(r)
@@ -37,9 +34,6 @@ func readLines(r io.Reader) ([]string, error) {
 			continue
 		}
 		out = append(out, line)
-		if len(out) >= maxInputLines {
-			break
-		}
 	}
 	return out, scanner.Err()
 }
