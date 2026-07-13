@@ -78,9 +78,7 @@ var wrapCmd = &cobra.Command{
        $ vercel logs --since 1h | codag wrap
        $ cat /var/log/app.log  | codag wrap --service api
 
-Default output is a terse compact incident summary for agents and terminals.
-Use --mode capsule for the structured JSON capsule, or --mode parse for the
-raw templater output.
+Output is a terse compact incident summary for agents and terminals.
 
 The `+"`--`"+` separator is optional: flags after the command go to the command.
 Collection is bounded (20,000 lines / 90s; a stderr note is printed if a
@@ -129,13 +127,17 @@ func init() {
 	wrapCmd.Flags().String("source", "", "Log origin label (auto-detected; e.g. railway, vercel, kubectl)")
 	wrapCmd.Flags().String("level", "info", "Default level for lines lacking a level")
 	wrapCmd.Flags().String("incident-type", "", "Incident type label (free-form)")
-	wrapCmd.Flags().String("mode", "compact", "Output mode: compact | capsule | parse")
+	// compact is the only public output mode. capsule/parse remain as
+	// admin/internal-only JSON debug surfaces (the server 404s them for
+	// non-admins), so they are accepted but not advertised.
+	wrapCmd.Flags().String("mode", "compact", "Output mode (compact)")
+	_ = wrapCmd.Flags().MarkHidden("mode")
 }
 
 func runWrap(cmd *cobra.Command, args []string) error {
 	mode, _ := cmd.Flags().GetString("mode")
 	if mode != "compact" && mode != "capsule" && mode != "parse" {
-		return fmt.Errorf("invalid --mode %q (use compact|capsule|parse)", mode)
+		return fmt.Errorf("invalid --mode %q (use compact)", mode)
 	}
 
 	var lines []string

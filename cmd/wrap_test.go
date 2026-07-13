@@ -60,18 +60,18 @@ func TestWrapProRequiredErrorLinksBilling(t *testing.T) {
 	}
 }
 
-func TestWrapHelpDistinguishesCompactAndCapsule(t *testing.T) {
+func TestWrapHelpDescribesCompactOnly(t *testing.T) {
 	if strings.Contains(wrapCmd.Short, "incident capsule") {
 		t.Fatalf("wrap short help still says incident capsule: %q", wrapCmd.Short)
 	}
-	for _, want := range []string{
-		"compact incident summary",
-		"Default output is a terse compact incident summary",
-		"--mode capsule for the structured JSON capsule",
-	} {
-		combined := wrapCmd.Short + "\n" + wrapCmd.Long
-		if !strings.Contains(combined, want) {
-			t.Fatalf("wrap help missing %q in:\n%s", want, combined)
+	combined := wrapCmd.Short + "\n" + wrapCmd.Long
+	if !strings.Contains(combined, "compact incident summary") {
+		t.Fatalf("wrap help missing compact description in:\n%s", combined)
+	}
+	// capsule/parse are admin-only now: public help must not advertise them.
+	for _, unwanted := range []string{"--mode capsule", "--mode parse"} {
+		if strings.Contains(combined, unwanted) {
+			t.Fatalf("wrap help still advertises deprecated mode %q in:\n%s", unwanted, combined)
 		}
 	}
 }

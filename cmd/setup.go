@@ -15,8 +15,8 @@ var setupCmd = &cobra.Command{
   Detect installed agents (Claude Code, Cursor, Codex) and register
   codag's MCP server with each.
 
-No Codag account is required to run setup or try default compact mode.
-Use 'codag auth login' later for capsule/parse mode and account features.
+No Codag account is required to run setup or try compact mode.
+Use 'codag auth login' later for Pro compaction and account features.
 
 Idempotent: re-running fixes stale binary paths and merges with any
 existing MCP server entries without clobbering them.

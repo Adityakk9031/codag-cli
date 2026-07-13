@@ -23,7 +23,7 @@ type Runner struct {
 	// SampleSize controls how many lines per source we capture for the
 	// post-warm replay that produces the "realized next-incident hit
 	// rate". 0 disables the replay (default 100). Replay runs through
-	// /v1/parse (read-only) so it doesn't add to the daily quota.
+	// /v1/compact (read-only cache-hit measurement).
 	SampleSize int
 }
 
@@ -75,7 +75,7 @@ func (r *Runner) Run(ctx context.Context, cfg *config.Config, sources []Source, 
 	wg.Wait()
 
 	// All warming done — replay each source's captured sample through
-	// /v1/parse to measure the realized next-incident cache hit rate.
+	// /v1/compact to measure the realized next-incident cache hit rate.
 	r.replaySamples(ctx, stats)
 
 	// Record successful onboarding timestamps so re-runs can default
@@ -106,7 +106,7 @@ func (r *Runner) Run(ctx context.Context, cfg *config.Config, sources []Source, 
 
 // runOne handles a single source: fetch → batch → POST. Captures the
 // first SampleSize lines into stats so we can replay them through
-// /v1/parse after warm completes (gives the user an honest "next
+// /v1/compact after warm completes (gives the user an honest "next
 // incident cache hit rate" instead of the warm-time hit rate, which is
 // dominated by cold misses).
 func (r *Runner) runOne(ctx context.Context, cfg *config.Config, s Source, opts FetchOpts, stats *Stats) error {
@@ -187,10 +187,11 @@ func (r *Runner) runOne(ctx context.Context, cfg *config.Config, s Source, opts 
 	return nil
 }
 
-// replaySamples re-parses each source's captured sample through
-// /v1/parse to compute the post-warm cache hit rate. /v1/parse is
-// read-only (template_cache is populated, not mutated) so this is free
-// vs. the daily quota. Best-effort — failures don't abort the run.
+// replaySamples re-compacts each source's captured sample through
+// /v1/compact to compute the post-warm cache hit rate. The compact
+// templater pass reports cache_hits without mutating the cache, so this is a
+// read-only measurement. Best-effort — failures don't abort the run.
+// (Previously used /v1/parse, which is now an admin-only endpoint.)
 func (r *Runner) replaySamples(ctx context.Context, stats *Stats) {
 	if r.SampleSize <= 0 {
 		return
@@ -204,7 +205,11 @@ func (r *Runner) replaySamples(ctx context.Context, stats *Stats) {
 			return
 		default:
 		}
-		resp, err := r.Client.Parse(ctx, sample)
+		records := make([]api.LineRecord, len(sample))
+		for i, line := range sample {
+			records[i] = api.LineRecord{LineID: i, Message: line}
+		}
+		resp, err := r.Client.Compact(ctx, api.CapsuleRequest{Lines: records})
 		if err != nil {
 			continue
 		}

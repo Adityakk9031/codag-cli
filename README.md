@@ -73,7 +73,7 @@ If you do not have logs handy yet, try the wrapper with a tiny stream:
 yes 'ERROR api db pool timeout active=20 waiting=30 path=/api/orders' | head -20 | codag wrap --service api
 ```
 
-Sign in only when you want account-backed features such as capsule/parse mode,
+Sign in only when you want account-backed features such as Pro compaction,
 cache pre-warm, billing/quota management, or account-linked usage:
 
 ```bash
@@ -106,8 +106,6 @@ export CODAG_UPDATE_CHECK=0
 | Command | Use |
 |---|---|
 | `codag wrap -- <cmd>` | Run any log command and return a compact incident summary. |
-| `codag wrap --mode capsule -- <cmd>` | Return the structured JSON incident capsule. |
-| `codag wrap --mode parse -- <cmd>` | Return the templated parse output. |
 | `codag onboard` | Pre-warm the template cache from recent historical logs. |
 | `codag mcp serve` | Run the MCP server used by agents after `codag setup`. |
 | `codag disable` | Remove Codag MCP tools from known agent configs. |
@@ -173,9 +171,7 @@ workspace plan: Codag Free returns deterministic compaction, and Codag Pro
 returns the hosted inference compaction path with deterministic fallback. When
 you are not signed in, compact mode falls back to the hosted free deterministic
 path. The CLI mints and stores a server-issued anonymous `cda_...` token, calls
-`/v1/free/compact`, and reuses the token until you log in. Anonymous
-`--mode capsule` and `--mode parse` still require login and Codag Pro because
-those modes use the authenticated inference pipeline.
+`/v1/free/compact`, and reuses the token until you log in.
 
 Use `CODAG_SERVER` or `codag config set server <url>` to point the CLI at a
 self-hosted, staging, or local API.

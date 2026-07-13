@@ -58,13 +58,11 @@ If codag MCP tools are available:
    ` + "$ vercel logs --since 1h | codag wrap" + `
    ` + "$ cat my-log.txt | codag wrap --service api" + `
 
-## Output modes
+## Output
 
-- ` + "`compact`" + `   Default. Plan-aware when signed in: Codag Free returns
-  deterministic compaction; Codag Pro returns the inference compact path
-  with deterministic fallback. Anonymous compact uses hosted Free.
-- ` + "`capsule`" + `   IncidentCapsule JSON. Requires login and Codag Pro.
-- ` + "`parse`" + `     Just the unique templates. Requires login and Codag Pro.
+codag emits a compact incident summary. Plan-aware when signed in: Codag Free
+returns deterministic compaction; Codag Pro returns the inference compact path
+with deterministic fallback. Anonymous compact uses hosted Free.
 
 ## How to read compact output
 
@@ -81,7 +79,7 @@ If codag MCP tools are available:
 - ` + "`--source <name>`" + `         Where the logs came from. Auto-detected from the
   wrapped command (railway, vercel, kubectl, …) or ` + "`stdin`" + ` for a bare pipe;
   pass ` + "`--source`" + ` to override.
-- ` + "`--incident-type <label>`" + ` Free-form label for the capsule.
+- ` + "`--incident-type <label>`" + ` Free-form label for the incident.
 - ` + "`--quiet`" + `                  Suppress the stderr summary line.
 - ` + "`--json`" + `                   Emit machine-readable JSON to stdout.
 
@@ -124,11 +122,11 @@ as the complete picture; narrow the query (e.g. ` + "`--since`" + `, ` + "`--tai
 
   codag wrap -- <any-log-command>               # most agent-friendly CLI fallback
   codag wrap -- cat /path/to/log                # local file
-  codag wrap --service api -- railway logs      # tagged for capsule
+  codag wrap --service api -- railway logs      # tagged with a service
 
 ## Anti-patterns
 
 - Do NOT paste raw logs into your context if you have access to ` + "`codag`" + `.
-- Do NOT skip --service/--incident-type when you know them — it improves the capsule.
+- Do NOT skip --service/--incident-type when you know them — it improves the summary.
 - Do NOT set --json unless your downstream tool actually parses JSON.
 `

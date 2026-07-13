@@ -42,7 +42,7 @@ func Run(opts Options) error {
 	fmt.Println(`  "show me errors in the prod-api kubernetes deployment"`)
 	fmt.Println(`  "what's wrong with GitHub Actions run 12345678"`)
 	fmt.Println()
-	fmt.Println("Sign in later for capsule/parse mode:")
+	fmt.Println("Sign in later for Pro compaction and account features:")
 	fmt.Println("  codag auth login")
 	fmt.Println()
 	fmt.Println("If your agent was already running, restart it to pick up the new tools.")

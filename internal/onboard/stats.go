@@ -12,7 +12,7 @@ import (
 type Stats struct {
 	mu       sync.Mutex
 	bySource map[string]*SourceStats
-	// samples are captured during warm and replayed through /v1/parse
+	// samples are captured during warm and replayed through /v1/compact
 	// once all sources finish so we can report the realized
 	// next-incident cache hit rate (warm-time hit rate is dominated by
 	// cold misses and misleads the user).
@@ -30,7 +30,7 @@ type SourceStats struct {
 	Err            error
 }
 
-// ReplayStats holds the post-warm /v1/parse hit rate for a source's
+// ReplayStats holds the post-warm /v1/compact hit rate for a source's
 // captured sample. Empty if replay was skipped or failed.
 type ReplayStats struct {
 	CacheHits  int
@@ -137,7 +137,7 @@ func (s *Stats) Report() string {
 	}
 
 	// Realized next-incident hit rate, computed by replaying each
-	// source's first-N captured lines through /v1/parse after every
+	// source's first-N captured lines through /v1/compact after every
 	// warm finished. This is the number that actually predicts what
 	// `codag wrap` will look like next time.
 	var sampleHits, sampleTotal int

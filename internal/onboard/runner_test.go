@@ -74,11 +74,11 @@ func TestRunner_BatchesAndReports(t *testing.T) {
 				LLMCalls:       len(req.Lines) / 10,
 				CacheHits:      len(req.Lines) - len(req.Lines)/10,
 			})
-		case "/v1/parse":
+		case "/v1/compact":
 			// Replay path — return an empty/zero stats response so the
 			// runner's post-warm replay completes silently.
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"templates": []any{}, "parsed": []any{},
+				"text":  "",
 				"stats": map[string]int{"cache_hits": 0, "llm_calls": 0, "unmatched": 0, "elapsed_ms": 0},
 			})
 		default:
@@ -118,7 +118,7 @@ func TestRunner_BatchesAndReports(t *testing.T) {
 
 // TestRunner_PIIScrubAppliesBeforeUpload asserts ScrubPII actually masks
 // emitted lines BEFORE they hit the wire on /v1/onboard/warm. The
-// post-warm replay also POSTs to /v1/parse with the same (scrubbed)
+// post-warm replay also POSTs to /v1/compact with the same (scrubbed)
 // sample, so we filter the captured lines by path.
 func TestRunner_PIIScrubAppliesBeforeUpload(t *testing.T) {
 	var captured []string
@@ -130,9 +130,9 @@ func TestRunner_PIIScrubAppliesBeforeUpload(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(api.WarmResponse{Source: req.Source, LinesProcessed: len(req.Lines)})
 			return
 		}
-		// /v1/parse for the post-warm replay — empty response is fine.
+		// /v1/compact for the post-warm replay — empty response is fine.
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"templates": []any{}, "parsed": []any{}, "stats": map[string]int{"cache_hits": 0, "llm_calls": 0, "unmatched": 0, "elapsed_ms": 0},
+			"text": "", "stats": map[string]int{"cache_hits": 0, "llm_calls": 0, "unmatched": 0, "elapsed_ms": 0},
 		})
 	}))
 	defer srv.Close()
