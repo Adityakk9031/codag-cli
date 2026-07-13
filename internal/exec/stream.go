@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -22,13 +23,13 @@ import (
 
 const maxLineLen = 256 * 1024
 
-// streamWaitDelay bounds how long we wait for the child's I/O pipes to
-// close after the child exits (or is killed on ctx cancel / line cap).
-// Without it, a grandchild that inherited the pipes — `sh -c 'echo x;
-// sleep 300'` leaves `sleep` holding stdout — blocks the scanners until
-// the grandchild exits, hanging Collect long past its timeout. After the
-// delay the pipes are force-closed; an orphaned grandchild keeps running
-// but no longer stalls codag.
+// streamWaitDelay bounds how long we wait, after the child exits, for
+// the scanners to drain the child's output pipes. Without it, a
+// grandchild that inherited the pipes — `sh -c 'echo x; sleep 300'`
+// leaves `sleep` holding stdout — blocks the scanners until the
+// grandchild exits, hanging Collect long past its timeout. After the
+// delay the read ends are force-closed; an orphaned grandchild keeps
+// running but no longer stalls codag.
 const streamWaitDelay = 2 * time.Second
 
 // Stream spawns `cmd args...` and returns a channel of non-empty trimmed
@@ -97,18 +98,37 @@ func stream(ctx context.Context, cmd string, args []string, maxLines int, emitSt
 	}
 
 	c := exec.CommandContext(ctx, cmd, args...) // #nosec G204 -- codag intentionally wraps user-selected log commands without invoking a shell.
-	c.WaitDelay = streamWaitDelay
-	stdout, err := c.StdoutPipe()
+	// Own the output pipes instead of using StdoutPipe/StderrPipe:
+	// Cmd.Wait closes those parent read ends the moment the child exits,
+	// discarding kernel-buffered output the scanners haven't read yet
+	// (os/exec: "it is incorrect to call Wait before all reads from the
+	// pipe have completed"). WaitDelay does not protect StdoutPipe
+	// readers — it only bounds internal copy goroutines. With our own
+	// os.Pipe fds, Wait reaps the child without touching the read ends.
+	stdout, stdoutW, err := os.Pipe()
 	if err != nil {
 		return nil, fmt.Errorf("stdout pipe: %w", err)
 	}
-	stderr, err := c.StderrPipe()
+	stderr, stderrW, err := os.Pipe()
 	if err != nil {
+		stdout.Close()
+		stdoutW.Close()
 		return nil, fmt.Errorf("stderr pipe: %w", err)
 	}
+	c.Stdout = stdoutW
+	c.Stderr = stderrW
 	if err := c.Start(); err != nil {
+		stdout.Close()
+		stdoutW.Close()
+		stderr.Close()
+		stderrW.Close()
 		return nil, fmt.Errorf("start %s: %w", cmd, err)
 	}
+	// The child holds duplicated write fds; drop the parent's copies so
+	// the read ends hit EOF once the child (and any grandchildren that
+	// inherited the fds) exit.
+	stdoutW.Close()
+	stderrW.Close()
 
 	out := make(chan string, 256)
 	var wg sync.WaitGroup
@@ -181,12 +201,26 @@ func stream(ctx context.Context, cmd string, args []string, maxLines int, emitSt
 
 	waitErr := make(chan error, 1)
 	go func() {
-		// Wait() first: with WaitDelay set it force-closes the pipes if a
-		// grandchild still holds them, which is what unblocks the
-		// scanners. (For well-behaved children the pipes hit EOF naturally
-		// and no force-close happens.)
+		// Reap the child first — with self-owned pipes this never touches
+		// the read ends, so the scanners keep draining whatever the child
+		// wrote. They hit EOF once every write fd is gone; a grandchild
+		// that inherited the fds can stall that, so bound the drain with
+		// streamWaitDelay and force-close the read ends past it.
 		runErr := c.Wait()
-		wg.Wait()
+		scanDone := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(scanDone)
+		}()
+		select {
+		case <-scanDone:
+		case <-time.After(streamWaitDelay):
+			stdout.Close()
+			stderr.Close()
+			<-scanDone
+		}
+		stdout.Close()
+		stderr.Close()
 		close(scanErrs)
 		close(out)
 		for err := range scanErrs {
@@ -202,10 +236,6 @@ func stream(ctx context.Context, cmd string, args []string, maxLines int, emitSt
 		if err := ctx.Err(); err != nil {
 			waitErr <- err
 			return
-		}
-		if errors.Is(runErr, exec.ErrWaitDelay) {
-			// Child exited cleanly; only its orphaned I/O was cut off.
-			runErr = nil
 		}
 		waitErr <- withStderr(runErr)
 	}()

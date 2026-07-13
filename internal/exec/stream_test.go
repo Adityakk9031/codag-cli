@@ -32,6 +32,27 @@ func TestStream_BasicLines(t *testing.T) {
 	}
 }
 
+// TestCollect_NoOutputLostOnFastExit pins the Wait-vs-scanner race: a
+// child that dumps a burst of output and exits immediately used to lose
+// its kernel-buffered tail to Cmd.Wait closing the StdoutPipe read ends
+// before the scanners drained them (consistent on Linux).
+func TestCollect_NoOutputLostOnFastExit(t *testing.T) {
+	lines, truncated, err := exec.Collect(context.Background(), "sh",
+		[]string{"-c", "seq 1 5000"}, 0, 10*time.Second)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if truncated {
+		t.Fatal("unexpected truncation")
+	}
+	if len(lines) != 5000 {
+		t.Fatalf("got %d lines, want 5000 (output lost)", len(lines))
+	}
+	if lines[4999] != "5000" {
+		t.Fatalf("last line = %q, want 5000", lines[4999])
+	}
+}
+
 func TestStream_LongStructuredLine(t *testing.T) {
 	longLine := strings.Repeat(`{"message":"x"}`, 400)
 	s, err := exec.Stream(context.Background(), "printf", []string{"%s\n", longLine}, 0)
