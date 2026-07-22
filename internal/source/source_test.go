@@ -21,6 +21,8 @@ func TestDetect(t *testing.T) {
 		{"nohup wrapper skipped", []string{"nohup", "docker", "logs", "web"}, "", "docker"},
 		{"flyctl normalized to fly", []string{"flyctl", "logs"}, "", "fly"},
 		{"docker-compose normalized", []string{"docker-compose", "logs", "-f"}, "", "docker"},
+		{"datadog-ci normalized to datadog", []string{"datadog-ci", "logs"}, "", "datadog"},
+		{"axiom kept verbatim", []string{"axiom", "query", "['prod-logs']"}, "", "axiom"},
 		{"cat normalized to file", []string{"cat", "/var/log/app.log"}, "", "file"},
 		{"tail normalized to file", []string{"tail", "-f", "/var/log/syslog"}, "", "file"},
 		{"unknown command kept verbatim", []string{"myapp", "--logs"}, "", "myapp"},

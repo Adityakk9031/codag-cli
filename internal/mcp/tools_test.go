@@ -26,7 +26,15 @@ func TestValidateLogCommand_AllowsKnownLogShapes(t *testing.T) {
 		{"kubectl", []string{"logs", "pod/api"}},
 		{"docker", []string{"logs", "api"}},
 		{"docker", []string{"compose", "logs", "api"}},
+		{"docker-compose", []string{"logs", "api"}},
 		{"gh", []string{"run", "view", "123", "--log-failed"}},
+		{"fly", []string{"logs", "-a", "my-app"}},
+		{"oc", []string{"logs", "pod/api"}},
+		{"podman", []string{"logs", "api"}},
+		{"datadog-ci", []string{"logs"}},
+		{"axiom", []string{"query", "['prod-logs'] | where level == 'error'"}},
+		{"sentry-cli", []string{"events", "list"}},
+		{"sentry-cli", []string{"issues", "list"}},
 	}
 	for _, c := range cases {
 		if err := validateLogCommand(c.bin, c.args); err != nil {
@@ -46,6 +54,15 @@ func TestValidateLogCommand_RejectsMutatingShapes(t *testing.T) {
 		{"kubectl", []string{"delete", "pod/api"}},
 		{"gh", []string{"repo", "delete", "owner/repo"}},
 		{"journalctl", []string{"--vacuum-time=1s"}},
+		{"fly", []string{"deploy"}},
+		{"oc", []string{"delete", "pod/api"}},
+		{"podman", []string{"run", "-d", "nginx"}},
+		{"docker-compose", []string{"up", "-d"}},
+		{"datadog-ci", []string{"synthetics", "run-tests"}},
+		{"axiom", []string{"auth", "login"}},
+		{"axiom", []string{"dataset", "delete", "prod-logs"}},
+		{"sentry-cli", []string{"releases", "new", "1.0"}},
+		{"sentry-cli", []string{"events"}},
 	}
 	for _, c := range cases {
 		if err := validateLogCommand(c.bin, c.args); err == nil {

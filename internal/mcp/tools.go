@@ -71,7 +71,8 @@ func RegisterAll(s *Server) {
 USE THIS:
 - For LOCAL FILES: bin="cat" / "tail" / "head" / "zcat" with the file path in args.
 - For provider CLIs that don't have a named codag.tail_* tool (railway,
-  fly, heroku, render, journalctl, stern, wrangler, gcloud, netlify).
+  fly, heroku, render, journalctl, stern, wrangler, gcloud, netlify, oc,
+  podman, axiom, datadog-ci, sentry-cli).
 
 Examples (file reads — preferred when the user points at a path):
   bin="cat",  args=["test4.log"]
@@ -89,11 +90,14 @@ Examples (provider CLIs):
   bin="wrangler", args=["tail", "my-worker", "--format=pretty"]
   bin="journalctl", args=["-u", "myapp.service", "--since=10m"]
   bin="stern",   args=["my-app", "-n", "prod", "--since", "10m"]
+  bin="axiom",   args=["query", "['prod-logs'] | where level == 'error'"]
+  bin="sentry-cli", args=["issues", "list"]
 
 Allowlisted read-only log shapes: cat/tail/head/zcat for files, aws logs tail,
-gcloud logging read, kubectl logs, vercel/railway/flyctl/heroku/render/netlify logs,
-docker logs or docker compose logs, wrangler tail, gh run view, journalctl,
-stern, and logcli query.`,
+gcloud logging read, kubectl logs, vercel/railway/fly/flyctl/heroku/render/
+netlify/oc/podman/datadog-ci logs, docker logs or docker compose logs,
+wrangler tail, gh run view, journalctl, stern, logcli query, axiom query,
+and sentry-cli events/issues list.`,
 		InputSchema: schemaWithArgs(map[string]string{
 			"bin":  "Provider CLI or file reader binary.",
 			"args": "Flags + positional args. Must match a read-only log-reading shape.",
@@ -237,9 +241,9 @@ func schemaWithArgs(props map[string]string, required []string) map[string]inter
 
 var allowlistedBins = []string{
 	"cat", "tail", "head", "zcat",
-	"aws", "gcloud", "kubectl", "vercel", "railway", "flyctl", "heroku",
-	"render", "netlify", "wrangler", "docker", "journalctl", "stern", "gh",
-	"logcli",
+	"aws", "gcloud", "kubectl", "vercel", "railway", "fly", "flyctl", "heroku",
+	"render", "netlify", "wrangler", "docker", "docker-compose", "journalctl",
+	"stern", "gh", "logcli", "oc", "podman", "axiom", "datadog-ci", "sentry-cli",
 }
 
 func validateLogCommand(bin string, args []string) error {
@@ -256,10 +260,18 @@ func validateLogCommand(bin string, args []string) error {
 		return requirePrefix(bin, args, "logs", "tail")
 	case "gcloud":
 		return requirePrefix(bin, args, "logging", "read")
-	case "kubectl", "vercel", "railway", "flyctl", "heroku", "render", "netlify":
+	case "kubectl", "vercel", "railway", "fly", "flyctl", "heroku", "render",
+		"netlify", "oc", "podman", "docker-compose", "datadog-ci":
 		return requirePrefix(bin, args, "logs")
 	case "wrangler":
 		return requirePrefix(bin, args, "tail")
+	case "axiom":
+		return requirePrefix(bin, args, "query")
+	case "sentry-cli":
+		if hasPrefix(args, "events", "list") || hasPrefix(args, "issues", "list") {
+			return nil
+		}
+		return fmt.Errorf("sentry-cli MCP wrapper only allows `sentry-cli events list` or `sentry-cli issues list`")
 	case "docker":
 		if hasPrefix(args, "logs") || hasPrefix(args, "compose", "logs") {
 			return nil

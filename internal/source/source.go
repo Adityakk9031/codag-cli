@@ -21,6 +21,7 @@ var aliases = map[string]string{
 	"flyctl":         "fly",
 	"docker-compose": "docker",
 	"sentry-cli":     "sentry",
+	"datadog-ci":     "datadog",
 	"cat":            "file",
 	"tail":           "file",
 	"head":           "file",
