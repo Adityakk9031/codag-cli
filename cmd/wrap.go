@@ -124,6 +124,7 @@ func init() {
 	wrapCmd.Flags().String("source", "", "Log origin label (auto-detected; e.g. railway, vercel, kubectl)")
 	wrapCmd.Flags().String("level", "info", "Default level for lines lacking a level")
 	wrapCmd.Flags().String("incident-type", "", "Incident type label (free-form)")
+	wrapCmd.Flags().Bool("deterministic", false, "Force the deterministic drain compaction path (skip Pro inference)")
 	// compact is the only public output mode. capsule/parse remain as
 	// admin/internal-only JSON debug surfaces (the server 404s them for
 	// non-admins), so they are accepted but not advertised.
@@ -264,6 +265,9 @@ func runWrap(cmd *cobra.Command, args []string) error {
 		records := linesToRecords(lines, level, service)
 		req := api.CapsuleRequest{Lines: records}
 		req.Metadata = source.Metadata(incType, src)
+		if deterministic, _ := cmd.Flags().GetBool("deterministic"); deterministic {
+			req.Engine = "deterministic"
+		}
 		stopSpinner := startSpinner("compacting", quiet)
 		resp, cerr := client.Compact(cmd.Context(), req)
 		stopSpinner()

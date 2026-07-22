@@ -3,15 +3,20 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	osexec "os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/codag-megalith/codag-cli/internal/api"
+	"github.com/codag-megalith/codag-cli/internal/config"
 )
 
 func TestWrapNoInputErrorTeachesHappyPath(t *testing.T) {
@@ -213,6 +218,59 @@ func TestWrapExitHelper(t *testing.T) {
 	}
 	fmt.Fprintln(os.Stderr, "helper: expected exitCodeError, got:", err)
 	os.Exit(99)
+}
+
+func TestWrapDeterministicFlagSendsEngine(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("CODAG_UPDATE_CHECK", "0")
+	t.Setenv("CODAG_TELEMETRY", "0")
+	if err := config.Save(&config.Config{
+		AccessToken: "AT-test",
+		ExpiresAt:   time.Now().Add(time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	var gotEngine atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/compact" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		engine, _ := req["engine"].(string)
+		gotEngine.Store(engine)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"text":  "compacted",
+			"stats": map[string]int{"cache_hits": 0, "llm_calls": 0, "unmatched": 0, "elapsed_ms": 1},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("CODAG_SERVER", srv.URL)
+
+	// Stdin must beat the tiny-input passthrough (>10 lines and >225 est
+	// tokens) or the request never reaches the server.
+	f, err := os.CreateTemp(t.TempDir(), "logs")
+	if err != nil {
+		t.Fatalf("temp file: %v", err)
+	}
+	for i := 0; i < 20; i++ {
+		fmt.Fprintf(f, "2026-07-22T10:00:%02dZ error api upstream timeout to payments-svc after 5000ms attempt=%d trace_id=abcdef%d\n", i, i, i)
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatalf("seek: %v", err)
+	}
+	oldStdin := os.Stdin
+	os.Stdin = f
+	defer func() { os.Stdin = oldStdin }()
+
+	rootCmd.SetArgs([]string{"wrap", "--quiet", "--deterministic"})
+	if err := Execute(); err != nil {
+		t.Fatalf("wrap --deterministic: %v", err)
+	}
+	if got, _ := gotEngine.Load().(string); got != "deterministic" {
+		t.Fatalf("request engine = %q, want %q", got, "deterministic")
+	}
 }
 
 func TestFormatReductionPct(t *testing.T) {

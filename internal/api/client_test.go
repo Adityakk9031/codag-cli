@@ -53,6 +53,44 @@ func TestClientMapsPaymentRequiredToBillingError(t *testing.T) {
 	}
 }
 
+func TestCompactSendsEngineOnlyWhenSet(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := config.Save(&config.Config{
+		AccessToken: "AT-test",
+		ExpiresAt:   time.Now().Add(time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	var lastBody atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		lastBody.Store(body)
+		_, _ = w.Write([]byte(`{"text":"x","stats":{"cache_hits":0,"llm_calls":0,"unmatched":0,"elapsed_ms":1}}`))
+	}))
+	defer srv.Close()
+
+	c := api.New(srv.URL)
+	lines := []api.LineRecord{{LineID: 0, Message: "x"}}
+
+	if _, err := c.Compact(context.Background(), api.CapsuleRequest{Lines: lines, Engine: "deterministic"}); err != nil {
+		t.Fatalf("compact with engine: %v", err)
+	}
+	body := lastBody.Load().(map[string]any)
+	if got, _ := body["engine"].(string); got != "deterministic" {
+		t.Fatalf("engine = %q, want deterministic", got)
+	}
+
+	if _, err := c.Compact(context.Background(), api.CapsuleRequest{Lines: lines}); err != nil {
+		t.Fatalf("compact without engine: %v", err)
+	}
+	body = lastBody.Load().(map[string]any)
+	if _, present := body["engine"]; present {
+		t.Fatalf("engine key present on default request: %v", body)
+	}
+}
+
 func TestClientMapsOverload429ToRateLimitError(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if err := config.Save(&config.Config{

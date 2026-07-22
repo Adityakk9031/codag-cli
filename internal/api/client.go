@@ -160,6 +160,10 @@ type LineRecord struct {
 type CapsuleRequest struct {
 	Lines    []LineRecord           `json:"lines"`
 	Metadata map[string]interface{} `json:"metadata,omitempty"`
+	// Engine selects the /v1/compact path. Empty/"auto" picks by plan,
+	// "deterministic" forces codag-drain even for Pro orgs, "inference"
+	// fails loudly (402) instead of degrading when Pro is unavailable.
+	Engine string `json:"engine,omitempty"`
 }
 
 type CapsuleResponse struct {

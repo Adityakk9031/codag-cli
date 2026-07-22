@@ -62,7 +62,9 @@ If codag MCP tools are available:
 
 codag emits a compact incident summary. Plan-aware when signed in: Codag Free
 returns deterministic compaction; Codag Pro returns the inference compact path
-with deterministic fallback. Anonymous compact uses hosted Free.
+with deterministic fallback. Anonymous compact uses hosted Free. Pass
+` + "`--deterministic`" + ` to force the drain path even on Pro (reproducible
+output, no LLM calls).
 
 ## How to read compact output
 
@@ -80,6 +82,7 @@ with deterministic fallback. Anonymous compact uses hosted Free.
   wrapped command (railway, vercel, kubectl, …) or ` + "`stdin`" + ` for a bare pipe;
   pass ` + "`--source`" + ` to override.
 - ` + "`--incident-type <label>`" + ` Free-form label for the incident.
+- ` + "`--deterministic`" + `          Force deterministic drain compaction (skip Pro inference).
 - ` + "`--quiet`" + `                  Suppress the stderr summary line.
 - ` + "`--json`" + `                   Emit machine-readable JSON to stdout.
 
