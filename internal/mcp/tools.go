@@ -99,8 +99,9 @@ netlify/oc/podman/datadog-ci logs, docker logs or docker compose logs,
 wrangler tail, gh run view, journalctl, stern, logcli query, axiom query,
 and sentry-cli events/issues list.`,
 		InputSchema: schemaWithArgs(map[string]string{
-			"bin":  "Provider CLI or file reader binary.",
-			"args": "Flags + positional args. Must match a read-only log-reading shape.",
+			"bin":           "Provider CLI or file reader binary.",
+			"args":          "Flags + positional args. Must match a read-only log-reading shape.",
+			"deterministic": deterministicDesc,
 		}, []string{"bin"}),
 		Annotations: longRunningAnnotations("wrap"),
 		Handler: func(ctx ToolCtx, args map[string]any) (string, error) {
@@ -109,7 +110,7 @@ and sentry-cli events/issues list.`,
 			if err := validateLogCommand(bin, pass); err != nil {
 				return "", err
 			}
-			return runChildAndCompact(ctx.Context, bin, pass, "info", "", "")
+			return runChildAndCompact(ctx.Context, bin, pass, "info", "", "", boolArg(args, "deterministic"))
 		},
 	})
 
@@ -135,16 +136,18 @@ Args:
   level - default level if not auto-detected per line (info|warn|error|fatal).
   service - optional service tag for all lines.
   source - where these logs came from (e.g. railway, vercel, kubectl, sentry).
-           You usually know this from context — pass it. Defaults to "pasted".`,
+           You usually know this from context — pass it. Defaults to "pasted".
+  deterministic - force the drain path (no LLM inference, reproducible).`,
 		InputSchema: schemaWithArgs(map[string]string{
-			"text":    "Raw log text. Newline-separated.",
-			"level":   "Default level (info|warn|error|fatal). Auto-detected per line if 'info'.",
-			"service": "Optional service tag.",
-			"source":  "Where these logs came from (railway, vercel, kubectl, sentry, …). Pass it when you know it.",
+			"text":          "Raw log text. Newline-separated.",
+			"level":         "Default level (info|warn|error|fatal). Auto-detected per line if 'info'.",
+			"service":       "Optional service tag.",
+			"source":        "Where these logs came from (railway, vercel, kubectl, sentry, …). Pass it when you know it.",
+			"deterministic": deterministicDesc,
 		}, []string{"text"}),
 		Annotations: longRunningAnnotations("compact"),
 		Handler: func(ctx ToolCtx, args map[string]any) (string, error) {
-			return compactRawText(ctx.Context, strArg(args, "text"), strArg(args, "level"), strArg(args, "service"), "", strArg(args, "source"))
+			return compactRawText(ctx.Context, strArg(args, "text"), strArg(args, "level"), strArg(args, "service"), "", strArg(args, "source"), boolArg(args, "deterministic"))
 		},
 	})
 
@@ -199,7 +202,8 @@ func registerCLITool(s *Server, t cliTool) {
 		Name:        t.name,
 		Description: desc,
 		InputSchema: schemaWithArgs(map[string]string{
-			"args": "Flags + positional args passed to the underlying CLI verbatim. Use the CLI's own syntax (e.g. --since=1h for vercel).",
+			"args":          "Flags + positional args passed to the underlying CLI verbatim. Use the CLI's own syntax (e.g. --since=1h for vercel).",
+			"deterministic": deterministicDesc,
 		}, nil),
 		Annotations: longRunningAnnotations(t.name),
 		Handler: func(ctx ToolCtx, args map[string]any) (string, error) {
@@ -208,17 +212,24 @@ func registerCLITool(s *Server, t cliTool) {
 			if err := validateLogCommand(t.bin, full); err != nil {
 				return "", err
 			}
-			return runChildAndCompact(ctx.Context, t.bin, full, "info", "", t.name)
+			return runChildAndCompact(ctx.Context, t.bin, full, "info", "", t.name, boolArg(args, "deterministic"))
 		},
 	})
 }
+
+// deterministicDesc is the shared schema description for the optional
+// engine-override parameter every compacting tool accepts.
+const deterministicDesc = "Force the deterministic drain compaction path (no LLM inference, reproducible output). Default false = pick engine by plan."
 
 func schemaWithArgs(props map[string]string, required []string) map[string]interface{} {
 	properties := map[string]interface{}{}
 	for k, desc := range props {
 		typ := "string"
-		if k == "args" {
+		switch k {
+		case "args":
 			typ = "array"
+		case "deterministic":
+			typ = "boolean"
 		}
 		entry := map[string]interface{}{"description": desc}
 		if typ == "array" {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/codag-megalith/codag-cli/internal/api"
+	"github.com/codag-megalith/codag-cli/internal/config"
 )
 
 func TestValidateLogCommand_AllowsKnownLogShapes(t *testing.T) {
@@ -223,7 +224,7 @@ func TestCompactRawTextPassesTinyInputThroughWithoutAPI(t *testing.T) {
 	t.Setenv("CODAG_SERVER", srv.URL)
 
 	raw := "error 42\nINFO recovered\n"
-	got, err := compactRawText(context.Background(), raw, "info", "api", "", "pasted")
+	got, err := compactRawText(context.Background(), raw, "info", "api", "", "pasted", false)
 	if err != nil {
 		t.Fatalf("compactRawText: %v", err)
 	}
@@ -272,7 +273,7 @@ func TestCompactRawTextUsesPlanAwareCompactWithAnonymousFallback(t *testing.T) {
 	t.Setenv("CODAG_SERVER", srv.URL)
 
 	raw := strings.Repeat("error 42 database connection timeout active=20 waiting=30 service=api tenant=acme route=/api/orders request_id=abcdef\n", 12)
-	got, err := compactRawText(context.Background(), raw, "info", "api", "", "railway")
+	got, err := compactRawText(context.Background(), raw, "info", "api", "", "railway", false)
 	if err != nil {
 		t.Fatalf("compactRawText: %v", err)
 	}
@@ -290,7 +291,7 @@ func TestCompactRawTextUsesPlanAwareCompactWithAnonymousFallback(t *testing.T) {
 func TestRunChildAndCompactAppendsExitStatusNote(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	got, err := runChildAndCompact(context.Background(), "sh",
-		[]string{"-c", "echo boom; exit 7"}, "info", "", "")
+		[]string{"-c", "echo boom; exit 7"}, "info", "", "", false)
 	if err != nil {
 		t.Fatalf("runChildAndCompact: %v", err)
 	}
@@ -299,6 +300,74 @@ func TestRunChildAndCompactAppendsExitStatusNote(t *testing.T) {
 	}
 	if !strings.Contains(got, "[codag] note: wrapped command exited with status 7") {
 		t.Fatalf("result = %q, want an exit-status note", got)
+	}
+}
+
+func TestCompactToolsSendEngineWhenDeterministic(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := config.Save(&config.Config{
+		AccessToken: "AT-test",
+		ExpiresAt:   time.Now().Add(time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	var lastEngine atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Engine string `json:"engine"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		lastEngine.Store(body.Engine)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"text":  "summary",
+			"stats": map[string]any{"elapsed_ms": 1},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("CODAG_SERVER", srv.URL)
+
+	// Enough lines to beat the tiny-input passthrough.
+	raw := strings.Repeat("error 42 database connection timeout active=20 waiting=30 service=api tenant=acme route=/api/orders request_id=abcdef\n", 12)
+
+	if _, err := compactRawText(context.Background(), raw, "info", "api", "", "railway", true); err != nil {
+		t.Fatalf("compactRawText deterministic: %v", err)
+	}
+	if got, _ := lastEngine.Load().(string); got != "deterministic" {
+		t.Fatalf("compactRawText engine = %q, want deterministic", got)
+	}
+
+	script := `i=0; while [ $i -lt 12 ]; do echo "error 42 database connection timeout active=20 waiting=30 service=api tenant=acme route=/api/orders request_id=abcdef$i"; i=$((i+1)); done`
+	if _, err := runChildAndCompact(context.Background(), "sh", []string{"-c", script}, "info", "", "", true); err != nil {
+		t.Fatalf("runChildAndCompact deterministic: %v", err)
+	}
+	if got, _ := lastEngine.Load().(string); got != "deterministic" {
+		t.Fatalf("runChildAndCompact engine = %q, want deterministic", got)
+	}
+
+	if _, err := compactRawText(context.Background(), raw, "info", "api", "", "railway", false); err != nil {
+		t.Fatalf("compactRawText default: %v", err)
+	}
+	if got, _ := lastEngine.Load().(string); got != "" {
+		t.Fatalf("default engine = %q, want empty", got)
+	}
+}
+
+func TestBoolArgToleratesAgentShapes(t *testing.T) {
+	cases := []struct {
+		val  any
+		want bool
+	}{
+		{true, true}, {false, false}, {"true", true}, {"1", true},
+		{"false", false}, {"yes", false}, {nil, false}, {42, false},
+	}
+	for _, c := range cases {
+		if got := boolArg(map[string]any{"k": c.val}, "k"); got != c.want {
+			t.Errorf("boolArg(%v) = %v, want %v", c.val, got, c.want)
+		}
+	}
+	if boolArg(map[string]any{}, "missing") {
+		t.Error("boolArg on missing key = true, want false")
 	}
 }
 

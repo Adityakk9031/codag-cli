@@ -96,7 +96,7 @@ func wrapAPIError(err error) error {
 	return err
 }
 
-func runChildAndCompact(ctx context.Context, cmd string, args []string, level, service, incidentType string) (string, error) {
+func runChildAndCompact(ctx context.Context, cmd string, args []string, level, service, incidentType string, deterministic bool) (string, error) {
 	if cmd == "" {
 		return "", fmt.Errorf("empty command")
 	}
@@ -139,6 +139,9 @@ func runChildAndCompact(ctx context.Context, cmd string, args []string, level, s
 
 	records := linesToRecords(lines, level, service)
 	req := api.CapsuleRequest{Lines: records}
+	if deterministic {
+		req.Engine = "deterministic"
+	}
 	// The agent knows where these logs came from — it just ran the command.
 	// Detect deterministically from the wrapped command (cmd + args).
 	src := source.Detect(append([]string{cmd}, args...), "")
@@ -165,7 +168,7 @@ func withNotes(text string, notes []string) string {
 	return b.String()
 }
 
-func compactRawText(ctx context.Context, raw string, level, service, incidentType, src string) (string, error) {
+func compactRawText(ctx context.Context, raw string, level, service, incidentType, src string, deterministic bool) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("empty input")
 	}
@@ -181,6 +184,9 @@ func compactRawText(ctx context.Context, raw string, level, service, incidentTyp
 	}
 	records := linesToRecords(lines, level, service)
 	req := api.CapsuleRequest{Lines: records}
+	if deterministic {
+		req.Engine = "deterministic"
+	}
 	// No command to detect from — the agent supplies the source. Fall back to
 	// "pasted" (honest: the logs were pasted into the agent) so it's never null.
 	if strings.TrimSpace(src) == "" {
@@ -208,6 +214,21 @@ func strArg(args map[string]any, key string) string {
 		return s
 	}
 	return fmt.Sprintf("%v", v)
+}
+
+// boolArg tolerates the string forms agents sometimes emit for booleans.
+func boolArg(args map[string]any, key string) bool {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return false
+	}
+	switch x := v.(type) {
+	case bool:
+		return x
+	case string:
+		return x == "true" || x == "1"
+	}
+	return false
 }
 
 func strSliceArg(args map[string]any, key string) []string {
