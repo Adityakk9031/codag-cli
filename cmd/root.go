@@ -110,6 +110,13 @@ func Execute() error {
 }
 
 func init() {
+	// Setting Version makes cobra register --version (and -v) on the root
+	// command; the template mirrors `codag version` exactly. The version
+	// check runs before PersistentPreRun, so no analytics/update-check
+	// fires for a bare version query.
+	rootCmd.Version = Version
+	rootCmd.SetVersionTemplate(versionLine() + "\n")
+
 	rootCmd.AddCommand(wrapCmd)
 	rootCmd.AddCommand(configCmd)
 	rootCmd.AddCommand(helpLLMCmd)

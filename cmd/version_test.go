@@ -1,6 +1,29 @@
 package cmd
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
+
+func TestVersionFlagMatchesVersionCommand(t *testing.T) {
+	var buf bytes.Buffer
+	rootCmd.SetOut(&buf)
+	rootCmd.SetArgs([]string{"--version"})
+	defer func() {
+		rootCmd.SetOut(nil)
+		rootCmd.SetArgs(nil)
+		// Cobra's version flag persists on the command tree; reset so
+		// later in-process Execute calls aren't polluted.
+		_ = rootCmd.Flags().Set("version", "false")
+	}()
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("codag --version: %v", err)
+	}
+	want := versionLine() + "\n"
+	if buf.String() != want {
+		t.Fatalf("--version output = %q, want %q (same as `codag version`)", buf.String(), want)
+	}
+}
 
 func TestResolveVersion(t *testing.T) {
 	cases := []struct {
