@@ -41,6 +41,9 @@ func RegisterAll(s *Server) {
 			`args=["/ecs/api", "--follow", "--format=short"]`,
 			`args=["/aws/lambda/my-fn", "--filter-pattern", "ERROR"]`,
 		},
+		note: "`aws logs tail` requires AWS CLI v2. If the installed CLI is v1 " +
+			"(the tool errors with an invalid-choice message), use codag.wrap " +
+			`with bin="aws", args=["logs", "filter-log-events", "--log-group-name", "<group>", ...] instead.`,
 	})
 	registerCLITool(s, cliTool{
 		name:     "tail_gh_actions",
@@ -93,11 +96,14 @@ Examples (provider CLIs):
   bin="axiom",   args=["query", "['prod-logs'] | where level == 'error'"]
   bin="sentry-cli", args=["issues", "list"]
 
-Allowlisted read-only log shapes: cat/tail/head/zcat for files, aws logs tail,
-gcloud logging read, kubectl logs, vercel/railway/fly/flyctl/heroku/render/
-netlify/oc/podman/datadog-ci logs, docker logs or docker compose logs,
-wrangler tail, gh run view, journalctl, stern, logcli query, axiom query,
-and sentry-cli events/issues list.`,
+Any read-only log-fetching shape of an allowlisted binary is accepted;
+mutating subcommands (create/delete/put/deploy/...) are rejected. Examples of
+accepted shapes: cat/tail/head/zcat for files, any read-only "aws logs"
+operation (tail, get-*, filter-*, describe-*, start-live-tail — works on AWS
+CLI v1 and v2), gcloud logging read/tail, kubectl logs,
+vercel/railway/fly/flyctl/heroku/render/netlify/oc/podman/datadog-ci logs,
+docker logs or docker compose logs, wrangler tail, gh run view, journalctl,
+stern, logcli, axiom query/stream, and sentry-cli events/issues list.`,
 		InputSchema: schemaWithArgs(map[string]string{
 			"bin":           "Provider CLI or file reader binary.",
 			"args":          "Flags + positional args. Must match a read-only log-reading shape.",
@@ -189,6 +195,7 @@ type cliTool struct {
 	bin      string   // default binary
 	baseArgs []string // prefixed before the agent's args (e.g. "logs" for `vercel logs`)
 	examples []string
+	note     string // optional agent-facing caveat appended to the description
 }
 
 func registerCLITool(s *Server, t cliTool) {
@@ -197,6 +204,9 @@ func registerCLITool(s *Server, t cliTool) {
 		desc += "\n  " + ex
 	}
 	desc += "\n\nThe full underlying command run is `" + t.bin + " " + joinArgs(t.baseArgs) + " <args...>`."
+	if t.note != "" {
+		desc += "\n\nNOTE: " + t.note
+	}
 
 	s.Register(Tool{
 		Name:        t.name,
@@ -268,16 +278,40 @@ func validateLogCommand(bin string, args []string) error {
 		}
 		return validateLocalFileReaderArgs(bin, args)
 	case "aws":
-		return requirePrefix(bin, args, "logs", "tail")
+		// Any read-only operation in the CloudWatch Logs namespace. AWS API
+		// verbs are strictly conventional — reads are get-*/describe-*/
+		// list-*/filter-*/test-*, plus tail (CLI v2 only) and
+		// start-live-tail; everything else under `aws logs` (create-*/
+		// delete-*/put-*/tag-*) mutates. Validating the verb class instead
+		// of enumerating commands means new read ops (and CLI v1, which
+		// lacks `tail`) work without a codag release.
+		if len(args) >= 2 && args[0] == "logs" && isReadOnlyAWSVerb(args[1]) {
+			return nil
+		}
+		return fmt.Errorf("aws MCP wrapper only allows read-only CloudWatch Logs operations (`aws logs tail|start-live-tail|get-*|describe-*|list-*|filter-*`)")
 	case "gcloud":
-		return requirePrefix(bin, args, "logging", "read")
+		// Cloud Logging's read surface: `logging read|tail`, the `logs
+		// read|tail` alias, and `logging logs list`.
+		for _, p := range [][]string{
+			{"logging", "read"}, {"logging", "tail"}, {"logging", "logs", "list"},
+			{"logs", "read"}, {"logs", "tail"},
+		} {
+			if hasPrefix(args, p...) {
+				return nil
+			}
+		}
+		return fmt.Errorf("gcloud MCP wrapper only allows `gcloud logging read|tail`, `gcloud logging logs list`, or `gcloud logs read|tail`")
 	case "kubectl", "vercel", "railway", "fly", "flyctl", "heroku", "render",
 		"netlify", "oc", "podman", "docker-compose", "datadog-ci":
 		return requirePrefix(bin, args, "logs")
 	case "wrangler":
 		return requirePrefix(bin, args, "tail")
 	case "axiom":
-		return requirePrefix(bin, args, "query")
+		// Both read shapes: `query` (APL) and `stream` (live tail).
+		if hasPrefix(args, "query") || hasPrefix(args, "stream") {
+			return nil
+		}
+		return fmt.Errorf("axiom MCP wrapper only allows `axiom query` or `axiom stream`")
 	case "sentry-cli":
 		if hasPrefix(args, "events", "list") || hasPrefix(args, "issues", "list") {
 			return nil
@@ -291,7 +325,9 @@ func validateLogCommand(bin string, args []string) error {
 	case "gh":
 		return requirePrefix(bin, args, "run", "view")
 	case "logcli":
-		return requirePrefix(bin, args, "query")
+		// logcli is read-only end to end; every subcommand fetches or
+		// describes. Allow all of them.
+		return nil
 	case "journalctl":
 		for _, a := range args {
 			if strings.HasPrefix(a, "--vacuum") || a == "--rotate" || a == "--flush" || a == "--sync" {
@@ -359,6 +395,18 @@ func isSensitivePath(path string) bool {
 		}
 	}
 	return false
+}
+
+// isReadOnlyAWSVerb classifies an AWS API operation by its verb prefix.
+// AWS naming is strictly conventional, so this holds for operations that
+// don't exist yet.
+func isReadOnlyAWSVerb(op string) bool {
+	for _, p := range []string{"get-", "describe-", "list-", "filter-", "test-"} {
+		if strings.HasPrefix(op, p) {
+			return true
+		}
+	}
+	return op == "tail" || op == "start-live-tail"
 }
 
 func requirePrefix(bin string, args []string, prefix ...string) error {
