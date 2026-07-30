@@ -125,6 +125,8 @@ func init() {
 	wrapCmd.Flags().String("level", "info", "Default level for lines lacking a level")
 	wrapCmd.Flags().String("incident-type", "", "Incident type label (free-form)")
 	wrapCmd.Flags().Bool("deterministic", false, "Force the deterministic drain compaction path (skip Pro inference)")
+	wrapCmd.Flags().Bool("stream", false, "Stream logs continuously without exiting after 90s")
+	wrapCmd.Flags().String("session", "", "Associate log stream with a session ID for live MCP snapshots")
 	// compact is the only public output mode. capsule/parse remain as
 	// admin/internal-only JSON debug surfaces (the server 404s them for
 	// non-admins), so they are accepted but not advertised.

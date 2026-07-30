@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"strings"
 
+	"time"
+
 	"github.com/codag-megalith/codag-cli/internal/api"
 	"github.com/codag-megalith/codag-cli/internal/config"
+	"github.com/codag-megalith/codag-cli/internal/session"
 )
 
 func RegisterAll(s *Server) {
@@ -174,6 +177,62 @@ Args:
 			}
 			out := fmt.Sprintf("codag server: %v\n", h)
 			return out, nil
+		},
+	})
+
+	s.Register(Tool{
+		Name:        "snapshot_session",
+		Description: "Fetch the latest compact snapshot view for a continuous streaming log session.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"session_id": map[string]interface{}{
+					"type":        "string",
+					"description": "Session ID created by codag wrap --stream --session <id>",
+				},
+			},
+			"required": []string{"session_id"},
+		},
+		Annotations: map[string]interface{}{
+			"title":        "codag snapshot session",
+			"readOnlyHint": true,
+		},
+		Handler: func(ctx ToolCtx, args map[string]any) (string, error) {
+			sid := strArg(args, "session_id")
+			if sid == "" {
+				return "", fmt.Errorf("session_id is required")
+			}
+			sess, ok := session.DefaultManager().Get(sid)
+			if !ok {
+				return "", fmt.Errorf("session %q not found", sid)
+			}
+			snap, err := sess.GetSnapshot()
+			if err != nil {
+				return "", err
+			}
+			return snap.Text, nil
+		},
+	})
+
+	s.Register(Tool{
+		Name:        "list_sessions",
+		Description: "List all active long-running log tailing sessions.",
+		InputSchema: map[string]interface{}{"type": "object", "properties": map[string]interface{}{}},
+		Annotations: map[string]interface{}{
+			"title":        "codag list sessions",
+			"readOnlyHint": true,
+		},
+		Handler: func(ctx ToolCtx, args map[string]any) (string, error) {
+			sessions := session.DefaultManager().List()
+			if len(sessions) == 0 {
+				return "No active streaming log sessions.", nil
+			}
+			var sb strings.Builder
+			sb.WriteString("Active Log Sessions:\n")
+			for _, sess := range sessions {
+				sb.WriteString(fmt.Sprintf("- Session ID: %s | Service: %s | Created: %s\n", sess.ID, sess.Service, sess.CreatedAt.Format(time.RFC3339)))
+			}
+			return sb.String(), nil
 		},
 	})
 }

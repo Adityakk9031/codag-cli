@@ -229,9 +229,39 @@ func (c *Client) FreeCompact(ctx context.Context, req CapsuleRequest) (*CompactR
 		if err != nil {
 			return nil, err
 		}
-		err = c.doStaticBearer(ctx, "POST", "/v1/free/compact", req, &out, token)
-	}
 	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+type SessionIngestRequest struct {
+	SessionID string   `json:"session_id"`
+	Lines     []string `json:"lines"`
+	Service   string   `json:"service,omitempty"`
+}
+
+type SessionSnapshotResponse struct {
+	SessionID string           `json:"session_id"`
+	Compact   *CompactResponse `json:"compact,omitempty"`
+}
+
+// SessionIngest calls POST /v1/sessions/ingest.
+func (c *Client) SessionIngest(ctx context.Context, sessionID string, lines []string, service string) error {
+	req := SessionIngestRequest{
+		SessionID: sessionID,
+		Lines:     lines,
+		Service:   service,
+	}
+	var out map[string]interface{}
+	return c.do(ctx, "POST", "/v1/sessions/ingest", req, &out)
+}
+
+// SessionSnapshot calls GET /v1/sessions/{id}/snapshot.
+func (c *Client) SessionSnapshot(ctx context.Context, sessionID string) (*CompactResponse, error) {
+	var out CompactResponse
+	path := fmt.Sprintf("/v1/sessions/%s/snapshot", sessionID)
+	if err := c.do(ctx, "GET", path, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
