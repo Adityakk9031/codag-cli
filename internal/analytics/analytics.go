@@ -50,10 +50,18 @@ func Init(cliVersion string) {
 		return
 	}
 	if cfg.CLIDistinctID == "" {
-		cfg.CLIDistinctID = newID()
-		_ = config.Save(cfg) // best-effort; if we can't persist, fall through
+		newIDStr := newID()
+		_ = config.Modify(func(c *config.Config) error {
+			if c.CLIDistinctID == "" {
+				c.CLIDistinctID = newIDStr
+			}
+			return nil
+		})
+		cfg, _ = config.Load()
 	}
-	distinctID = cfg.CLIDistinctID
+	if cfg != nil {
+		distinctID = cfg.CLIDistinctID
+	}
 
 	c, err := posthog.NewWithConfig(projectKey, posthog.Config{
 		Endpoint: apiHost,

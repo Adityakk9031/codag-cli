@@ -61,13 +61,11 @@ func runUpdate(cmd *cobra.Command, _ []string) error {
 }
 
 func rememberUpdateCheck(info *updatecheck.Info) {
-	cfg, err := config.Load()
-	if err != nil || cfg == nil {
-		return
-	}
-	cfg.LastUpdateCheckAt = time.Now().Unix()
-	if info != nil {
-		cfg.LastUpdateLatest = info.Latest
-	}
-	_ = config.Save(cfg)
+	_ = config.Modify(func(cfg *config.Config) error {
+		cfg.LastUpdateCheckAt = time.Now().Unix()
+		if info != nil {
+			cfg.LastUpdateLatest = info.Latest
+		}
+		return nil
+	})
 }

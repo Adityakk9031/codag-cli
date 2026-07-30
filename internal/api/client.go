@@ -14,6 +14,7 @@ import (
 
 	"github.com/codag-megalith/codag-cli/internal/auth"
 	"github.com/codag-megalith/codag-cli/internal/config"
+	"golang.org/x/sync/singleflight"
 )
 
 const maxResponseBody = 16 << 20
@@ -383,6 +384,8 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	return nil
 }
 
+var anonTokenGroup singleflight.Group
+
 func (c *Client) ensureAnonymousToken(ctx context.Context) (string, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -391,30 +394,42 @@ func (c *Client) ensureAnonymousToken(ctx context.Context) (string, error) {
 	if cfg != nil && cfg.AnonymousToken != "" {
 		return cfg.AnonymousToken, nil
 	}
-	resp, err := c.AnonymousToken(ctx)
+
+	v, err, _ := anonTokenGroup.Do("mint", func() (any, error) {
+		// Double-check under lock
+		freshCfg, lErr := config.Load()
+		if lErr == nil && freshCfg != nil && freshCfg.AnonymousToken != "" {
+			return freshCfg.AnonymousToken, nil
+		}
+
+		resp, mErr := c.AnonymousToken(ctx)
+		if mErr != nil {
+			return "", mErr
+		}
+		if resp.Token == "" {
+			return "", fmt.Errorf("anonymous token endpoint returned an empty token")
+		}
+
+		sErr := config.Modify(func(cfg *config.Config) error {
+			cfg.AnonymousToken = resp.Token
+			return nil
+		})
+		if sErr != nil {
+			return "", sErr
+		}
+		return resp.Token, nil
+	})
 	if err != nil {
 		return "", err
 	}
-	if resp.Token == "" {
-		return "", fmt.Errorf("anonymous token endpoint returned an empty token")
-	}
-	if cfg == nil {
-		cfg = &config.Config{}
-	}
-	cfg.AnonymousToken = resp.Token
-	if err := config.Save(cfg); err != nil {
-		return "", err
-	}
-	return resp.Token, nil
+	return v.(string), nil
 }
 
 func clearAnonymousToken() error {
-	cfg, err := config.Load()
-	if err != nil || cfg == nil {
-		return err
-	}
-	cfg.AnonymousToken = ""
-	return config.Save(cfg)
+	return config.Modify(func(cfg *config.Config) error {
+		cfg.AnonymousToken = ""
+		return nil
+	})
 }
 
 func (c *Client) doStaticBearer(ctx context.Context, method, path string, body any, out any, bearer string) error {

@@ -82,24 +82,29 @@ func (r *Runner) Run(ctx context.Context, cfg *config.Config, sources []Source, 
 	// --since to the delta. Only update for sources that processed
 	// something AND finished without a fatal error.
 	now := time.Now().Unix()
-	dirty := false
+	var updated []string
 	for name, ss := range stats.bySource {
 		if ss.LinesProcessed == 0 || ss.Err != nil {
 			continue
 		}
-		pa, ok := cfg.Providers[name]
-		if !ok {
-			pa = config.ProviderAuth{}
-		}
-		pa.LastOnboardedAt = now
-		if cfg.Providers == nil {
-			cfg.Providers = map[string]config.ProviderAuth{}
-		}
-		cfg.Providers[name] = pa
-		dirty = true
+		updated = append(updated, name)
 	}
-	if dirty {
-		_ = config.Save(cfg)
+
+	if len(updated) > 0 {
+		_ = config.Modify(func(cfg *config.Config) error {
+			if cfg.Providers == nil {
+				cfg.Providers = map[string]config.ProviderAuth{}
+			}
+			for _, name := range updated {
+				pa, ok := cfg.Providers[name]
+				if !ok {
+					pa = config.ProviderAuth{}
+				}
+				pa.LastOnboardedAt = now
+				cfg.Providers[name] = pa
+			}
+			return nil
+		})
 	}
 	return stats, firstErr
 }

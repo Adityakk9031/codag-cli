@@ -149,15 +149,19 @@ func maybeReportUpdate(cmd *cobra.Command) {
 		return
 	}
 
-	cfg.LastUpdateCheckAt = now.Unix()
-	_ = config.Save(cfg)
+	_ = config.Modify(func(c *config.Config) error {
+		c.LastUpdateCheckAt = now.Unix()
+		return nil
+	})
 
 	info, err := updatecheck.New(autoUpdateTimeout).Check(Version)
 	if err != nil {
 		return
 	}
-	cfg.LastUpdateLatest = info.Latest
-	_ = config.Save(cfg)
+	_ = config.Modify(func(c *config.Config) error {
+		c.LastUpdateLatest = info.Latest
+		return nil
+	})
 	if !info.Available {
 		return
 	}

@@ -199,40 +199,30 @@ func (e Endpoints) Whoami(accessToken string) (map[string]any, error) {
 	return out, nil
 }
 
-// SaveTokens persists a TokenResponse into the on-disk config. Wraps
-// config.Save so we don't lose other fields on disk.
+// SaveTokens persists a TokenResponse into the on-disk config. Uses
+// config.Modify so concurrent writes don't clobber rotated tokens.
 func SaveTokens(tr *TokenResponse) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	if cfg == nil {
-		cfg = &config.Config{}
-	}
-	cfg.AccessToken = tr.AccessToken
-	if tr.RefreshToken != "" {
-		cfg.RefreshToken = tr.RefreshToken
-	}
-	if tr.ExpiresIn > 0 {
-		cfg.ExpiresAt = time.Now().Unix() + int64(tr.ExpiresIn)
-	}
-	return config.Save(cfg)
+	return config.Modify(func(cfg *config.Config) error {
+		cfg.AccessToken = tr.AccessToken
+		if tr.RefreshToken != "" {
+			cfg.RefreshToken = tr.RefreshToken
+		}
+		if tr.ExpiresIn > 0 {
+			cfg.ExpiresAt = time.Now().Unix() + int64(tr.ExpiresIn)
+		}
+		return nil
+	})
 }
 
 // ClearTokens wipes only the auth-related fields, preserving server URL
 // and provider auth.
 func ClearTokens() error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	if cfg == nil {
+	return config.Modify(func(cfg *config.Config) error {
+		cfg.AccessToken = ""
+		cfg.RefreshToken = ""
+		cfg.ExpiresAt = 0
 		return nil
-	}
-	cfg.AccessToken = ""
-	cfg.RefreshToken = ""
-	cfg.ExpiresAt = 0
-	return config.Save(cfg)
+	})
 }
 
 // OpenBrowser tries to launch the user's default browser. Returns no

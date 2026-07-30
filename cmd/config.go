@@ -53,53 +53,46 @@ func init() {
 
 func runConfigSet(_ *cobra.Command, args []string) error {
 	key := strings.ToLower(strings.TrimSpace(args[0]))
-	val := args[1]
-	c, err := config.Load()
-	if err != nil {
-		return err
-	}
-	// `<provider>.<field>` routes to per-provider credentials (datadog.api_key,
-	// sentry.auth_token, …) — the scriptable equivalent of `codag setup`.
-	if provider, field, ok := strings.Cut(key, "."); ok {
-		if err := setup.SetProviderField(c, provider, field, val); err != nil {
-			return err
+	val := strings.TrimSpace(args[1])
+
+	err := config.Modify(func(c *config.Config) error {
+		// `<provider>.<field>` routes to per-provider credentials (datadog.api_key,
+		// sentry.auth_token, …) — the scriptable equivalent of `codag setup`.
+		if provider, field, ok := strings.Cut(key, "."); ok {
+			return setup.SetProviderField(c, provider, field, val)
 		}
-		if err := config.Save(c); err != nil {
-			return err
+		switch key {
+		case "server":
+			if err := validateServerURL(val); err != nil {
+				return err
+			}
+			c.Server = val
+		case "telemetry":
+			switch strings.ToLower(val) {
+			case "on", "true", "1", "yes":
+				c.TelemetryOptOut = false
+			case "off", "false", "0", "no":
+				c.TelemetryOptOut = true
+			default:
+				return fmt.Errorf("telemetry: expected on|off, got %q", val)
+			}
+		case "updates", "update-check", "update_check":
+			switch strings.ToLower(val) {
+			case "on", "true", "1", "yes":
+				c.UpdateCheckOptOut = false
+			case "off", "false", "0", "no":
+				c.UpdateCheckOptOut = true
+			default:
+				return fmt.Errorf("updates: expected on|off, got %q", val)
+			}
+		case "api-key", "api_key":
+			return fmt.Errorf("api-key is no longer supported; sign in with `codag auth login`")
+		default:
+			return fmt.Errorf("unknown key %q (valid: server, telemetry, updates, or <provider>.<field> such as datadog.api_key)", key)
 		}
-		fmt.Fprintf(os.Stderr, "saved %s -> %s\n", key, config.ConfigPath())
 		return nil
-	}
-	switch key {
-	case "server":
-		if err := validateServerURL(val); err != nil {
-			return err
-		}
-		c.Server = val
-	case "telemetry":
-		switch strings.ToLower(val) {
-		case "on", "true", "1", "yes":
-			c.TelemetryOptOut = false
-		case "off", "false", "0", "no":
-			c.TelemetryOptOut = true
-		default:
-			return fmt.Errorf("telemetry: expected on|off, got %q", val)
-		}
-	case "updates", "update-check", "update_check":
-		switch strings.ToLower(val) {
-		case "on", "true", "1", "yes":
-			c.UpdateCheckOptOut = false
-		case "off", "false", "0", "no":
-			c.UpdateCheckOptOut = true
-		default:
-			return fmt.Errorf("updates: expected on|off, got %q", val)
-		}
-	case "api-key", "api_key":
-		return fmt.Errorf("api-key is no longer supported; sign in with `codag auth login`")
-	default:
-		return fmt.Errorf("unknown key %q (valid: server, telemetry, updates, or <provider>.<field> such as datadog.api_key)", key)
-	}
-	if err := config.Save(c); err != nil {
+	})
+	if err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "saved %s -> %s\n", key, config.ConfigPath())

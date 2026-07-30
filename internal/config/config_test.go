@@ -41,13 +41,13 @@ func TestSaveIsAtomicAndKeepsMode0600(t *testing.T) {
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("config mode = %v, want 0600", info.Mode().Perm())
 	}
-	// No leftover temp files from the atomic write.
+	// No leftover temp files from the atomic write. Only config.json and config.json.lock are expected.
 	entries, err := os.ReadDir(filepath.Dir(ConfigPath()))
 	if err != nil {
 		t.Fatalf("readdir: %v", err)
 	}
 	for _, e := range entries {
-		if e.Name() != "config.json" {
+		if e.Name() != "config.json" && e.Name() != "config.json.lock" {
 			t.Fatalf("unexpected leftover file %q next to config", e.Name())
 		}
 	}
@@ -158,5 +158,55 @@ func TestOptOutEnvParsing(t *testing.T) {
 	}
 	if !TelemetryDisabled() || !UpdateChecksDisabled() {
 		t.Error("config opt-outs not honored")
+	}
+}
+
+func TestModifyConcurrentDeltas(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	// Initialize config with base tokens
+	if err := Save(&Config{
+		AccessToken:  "AT-original",
+		RefreshToken: "RT-1",
+	}); err != nil {
+		t.Fatalf("initial Save: %v", err)
+	}
+
+	var wg sync.WaitGroup
+
+	// Task 1: Simulates OAuth refresh (rotates AccessToken & RefreshToken)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_ = Modify(func(c *Config) error {
+			c.AccessToken = "AT-rotated"
+			c.RefreshToken = "RT-2"
+			return nil
+		})
+	}()
+
+	// Task 2: Simulates update checker / telemetry writing distinct fields
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_ = Modify(func(c *Config) error {
+			c.LastUpdateCheckAt = 1234567890
+			c.CLIDistinctID = "distinct-id-xyz"
+			return nil
+		})
+	}()
+
+	wg.Wait()
+
+	finalCfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load after Modify: %v", err)
+	}
+
+	if finalCfg.AccessToken != "AT-rotated" || finalCfg.RefreshToken != "RT-2" {
+		t.Errorf("rotated tokens were lost or overwritten: AT=%q RT=%q", finalCfg.AccessToken, finalCfg.RefreshToken)
+	}
+	if finalCfg.LastUpdateCheckAt != 1234567890 || finalCfg.CLIDistinctID != "distinct-id-xyz" {
+		t.Errorf("concurrent deltas were lost: LastUpdateCheckAt=%d CLIDistinctID=%q", finalCfg.LastUpdateCheckAt, finalCfg.CLIDistinctID)
 	}
 }

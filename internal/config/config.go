@@ -101,11 +101,8 @@ func path() (string, error) {
 	return filepath.Join(dir, "codag", "config.json"), nil
 }
 
-// Load reads the config file. Returns an empty Config (no error) if missing.
-// Unknown JSON keys (e.g. legacy `api_key`) are silently ignored.
-func Load() (*Config, error) {
-	fileMu.Lock()
-	defer fileMu.Unlock()
+// loadLocked reads the config file without acquiring fileMu (caller must hold fileMu).
+func loadLocked() (*Config, error) {
 	p, err := path()
 	if err != nil {
 		return nil, err
@@ -124,13 +121,8 @@ func Load() (*Config, error) {
 	return &c, nil
 }
 
-// Save writes the config to disk (creating the directory if needed).
-// File mode 0600 because it holds the OAuth refresh token. The write is
-// atomic (temp file + rename) so a concurrent reader never sees a
-// truncated file.
-func Save(c *Config) error {
-	fileMu.Lock()
-	defer fileMu.Unlock()
+// saveLocked writes the config file without acquiring fileMu (caller must hold fileMu).
+func saveLocked(c *Config) error {
 	p, err := path()
 	if err != nil {
 		return err
@@ -159,6 +151,75 @@ func Save(c *Config) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), p)
+}
+
+// withFileLock executes fn while holding a cross-process file lock on config.json.lock.
+func withFileLock(fn func() error) error {
+	p, err := path()
+	if err != nil {
+		return err
+	}
+	lockPath := p + ".lock"
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		return err
+	}
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lockFile.Close()
+
+	if err := lockFileFLock(lockFile); err != nil {
+		return err
+	}
+	defer unlockFileFLock(lockFile)
+
+	return fn()
+}
+
+// Load reads the config file under a cross-process file lock. Returns an empty Config (no error) if missing.
+func Load() (*Config, error) {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	var c *Config
+	err := withFileLock(func() error {
+		var lErr error
+		c, lErr = loadLocked()
+		return lErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Save writes the config to disk under a cross-process file lock.
+func Save(c *Config) error {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	return withFileLock(func() error {
+		return saveLocked(c)
+	})
+}
+
+// Modify atomically reloads the latest config from disk under a cross-process lock,
+// applies the mutate function, and saves it back to disk.
+func Modify(mutate func(cfg *Config) error) error {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	return withFileLock(func() error {
+		cfg, err := loadLocked()
+		if err != nil {
+			return err
+		}
+		if cfg == nil {
+			cfg = &Config{}
+		}
+		if err := mutate(cfg); err != nil {
+			return err
+		}
+		return saveLocked(cfg)
+	})
 }
 
 // ResolveServer: flag > env > config > default.
